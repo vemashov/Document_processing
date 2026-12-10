@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from .api import chats, diagnostics, documents, evaluation, settings
+from .config import AppConfig
+from .db import Database
+from .documents import DocumentService
+from .evaluation import EvaluationService
+from .rag import RagService
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    app.state.document_service.shutdown()
+    app.state.evaluation_service.shutdown()
+
+
+def create_app(config: AppConfig | None = None) -> FastAPI:
+    config = config or AppConfig.from_env()
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    config.uploads_dir.mkdir(parents=True, exist_ok=True)
+    database = Database(config.database_path)
+    app = FastAPI(title="Knowledge Assistant", version="0.2.0", lifespan=lifespan)
+    app.state.config = config
+    app.state.database = database
+    app.state.document_service = DocumentService(database, config)
+    app.state.rag_service = RagService(database)
+    app.state.evaluation_service = EvaluationService(database, app.state.rag_service)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(config.allowed_origins),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"status": "ok"}
+
+    app.include_router(documents.router, prefix="/api")
+    app.include_router(chats.router, prefix="/api")
+    app.include_router(settings.router, prefix="/api")
+    app.include_router(diagnostics.router, prefix="/api")
+    app.include_router(evaluation.router, prefix="/api")
+
+    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if (frontend_dist / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend(path: str):
+        index = frontend_dist / "index.html"
+        if not index.exists():
+            raise HTTPException(404, "Соберите frontend командой npm run build")
+        requested = (frontend_dist / path).resolve()
+        if path and frontend_dist.resolve() in requested.parents and requested.is_file():
+            return FileResponse(requested)
+        return FileResponse(index)
+
+    return app
+
+
+app = create_app()

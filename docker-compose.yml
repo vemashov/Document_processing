@@ -1,0 +1,26 @@
+services:
+  knowledge-assistant:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      KA_DATA_DIR: /data
+      KA_LLM_PROVIDER: zai
+      KA_LLM_MODEL: glm-5.3-flash
+      KA_LLM_BASE_URL: https://api.z.ai/api/coding/paas/v4
+      KA_ZAI_API_KEY: ${KA_ZAI_API_KEY:-}
+      KA_TEMPERATURE: 0.2
+      KA_REASONING_EFFORT: low
+      KA_THINKING_ENABLED: "true"
+      KA_EMBEDDING_PROVIDER: local
+      KA_EMBEDDING_MODEL: intfloat/multilingual-e5-small
+      KA_MODELS_DIR: /data/models
+      KA_EMBEDDING_DEVICE: cpu
+      KA_OCR_ENABLED: "true"
+      KA_OCR_LANGUAGES: rus+eng
+      KA_OCR_DPI: 150
+    volumes:
+      - knowledge-data:/data
+
+volumes:
+  knowledge-data:
