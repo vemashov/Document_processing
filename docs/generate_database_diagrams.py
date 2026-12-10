@@ -4,35 +4,82 @@ from pathlib import Path
 from html import escape
 import pymupdf
 
-OUT=Path(__file__).parent
+OUT = Path(__file__).parent
 
-def table(x,y,w,title,fields,color="#635bdf"):
-    row=23;h=42+len(fields)*row
-    parts=[f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="#fff" stroke="#ccd1da" stroke-width="1.5"/>',f'<path d="M{x} {y+38} H{x+w}" stroke="{color}" stroke-width="38"/>',f'<text x="{x+14}" y="{y+25}" class="thead">{escape(title)}</text>']
-    for i,field in enumerate(fields):parts.append(f'<text x="{x+14}" y="{y+57+i*row}" class="field">{escape(field)}</text>')
-    return "".join(parts),h
 
-def edge(path,label,x,y):
-    return f'<path d="{path}" stroke="#737c8c" stroke-width="1.7" fill="none" marker-end="url(#arrow)"/><text x="{x}" y="{y}" class="relation">{escape(label)}</text>'
+def table(x, y, w, title, fields, color):
+    height = 48 + len(fields) * 30 + 12
+    parts = [
+        f'<rect x="{x}" y="{y}" width="{w}" height="{height}" rx="12" fill="#ffffff" stroke="#d4d9e2" stroke-width="1.5"/>',
+        f'<path d="M{x} {y+44} V{y+12} Q{x} {y} {x+12} {y} H{x+w-12} Q{x+w} {y} {x+w} {y+12} V{y+44} Z" fill="{color}"/>',
+        f'<text x="{x+18}" y="{y+28}" font-family="Segoe UI,sans-serif" font-size="16" font-weight="600" fill="#ffffff">{escape(title)}</text>',
+    ]
+    for i, field in enumerate(fields):
+        fy = y + 48 + i * 30
+        if i % 2:
+            parts.append(f'<rect x="{x+1}" y="{fy}" width="{w-2}" height="30" fill="#f8f9fb"/>')
+        is_key = field.startswith(("PK ", "FK ", "PK/FK "))
+        parts.append(f'<text x="{x+18}" y="{fy+20}" font-family="Consolas,monospace" font-size="13" font-weight="{700 if is_key else 400}" fill="{color if is_key else "#3f4652"}">{escape(field)}</text>')
+    return "".join(parts), height
 
-def render(name,title,body):
-    svg=f'''<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1050" viewBox="0 0 1600 1050"><defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#737c8c"/></marker><style>.title{{font:700 30px 'Segoe UI',sans-serif;fill:#20242c}}.sub{{font:14px 'Segoe UI',sans-serif;fill:#697180}}.thead{{font:600 15px 'Segoe UI',sans-serif;fill:white}}.field{{font:12px 'Consolas',monospace;fill:#3c4350}}.relation{{font:12px 'Segoe UI',sans-serif;fill:#697180}}</style></defs><rect width="1600" height="1050" fill="#fafbfc"/><text x="50" y="52" class="title">{escape(title)}</text><text x="50" y="80" class="sub">PK — primary key; FK — foreign key; JSON хранится как TEXT; embeddings — BLOB float32.</text>{body}</svg>'''
-    p=OUT/f"{name}.svg";p.write_text(svg,encoding="utf-8");doc=pymupdf.open(p);doc[0].get_pixmap(matrix=pymupdf.Matrix(1.5,1.5),alpha=False).save(OUT/f"{name}.png")
+
+def line(path, label=None, lx=0, ly=0, dashed=False):
+    dash = ' stroke-dasharray="7 5"' if dashed else ''
+    result = f'<path d="{path}" fill="none" stroke="#7b8494" stroke-width="2"{dash} marker-end="url(#arrow)"/>'
+    if label:
+        result += f'<rect x="{lx-23}" y="{ly-15}" width="46" height="23" rx="11" fill="#ffffff" stroke="#d4d9e2"/><text x="{lx}" y="{ly+2}" text-anchor="middle" font-family="Segoe UI,sans-serif" font-size="12" fill="#596273">{escape(label)}</text>'
+    return result
+
+
+def render(name, title, subtitle, width, height, body):
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}"><defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7b8494"/></marker></defs><rect width="{width}" height="{height}" fill="#fafbfc"/><text x="55" y="55" font-family="Segoe UI,sans-serif" font-size="30" font-weight="700" fill="#20242c">{escape(title)}</text><text x="55" y="84" font-family="Segoe UI,sans-serif" font-size="14" fill="#697180">{escape(subtitle)}</text>{body}</svg>'''
+    path = OUT / f"{name}.svg"
+    path.write_text(svg, encoding="utf-8")
+    doc = pymupdf.open(path)
+    doc[0].get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False).save(OUT / f"{name}.png")
+
 
 def core():
-    b=[]
-    specs=[(55,130,410,"documents",["PK id","family_id · name · format · sha256","version · status · active","pending_activation · replace_id","extracted_text · embedding_signature","chunk_size · chunk_overlap · chunk_count","created/updated/processed_at"]),(560,130,410,"chunks",["PK id","FK document_id → documents.id","position · page · heading","text · start_char · end_char","embedding BLOB · dimensions","UNIQUE(document_id, position)"]),(1080,130,410,"app_settings",["PK id = 1","values_json JSON","UI overrides DEFAULT_SETTINGS","settings_version = 2"]),(55,550,410,"conversations",["PK id","title · document_ids JSON","is_evaluation","created_at · updated_at"]),(560,550,410,"messages",["PK id","FK conversation_id → conversations.id","role · content · sources JSON","status · error · standalone_question","created_at"]),(1080,550,410,"feedback",["PK/FK message_id → messages.id","rating · reasons JSON · comment","question · source_ids JSON","created_at · updated_at"]),(560,790,410,"request_logs",["PK id = request_id","conversation_id · message_id","source_type · question_preview","retrieval/generation/total ms","found/used chunks · models/tokens/cost","status · error · warnings"])]
-    for x,y,w,t,f in specs:
-        s,h=table(x,y,w,t,f);b.append(s)
-    b += [edge("M465 255 H555","1 : N",495,240),edge("M260 405 V545","1 : N",275,480),edge("M465 675 H555","1 : N",495,660),edge("M970 675 H1075","1 : 1",1000,660),edge("M260 805 V915 H555","1 : N",285,900),edge("M765 735 V785","message_id (logical)",780,770)]
-    render("database-core","SQLite — основной RAG и история","".join(b))
+    b = []
+    b.append(table(60, 140, 450, "documents", ["PK id", "family_id · name · format · sha256", "version · status · active", "pending_activation · replace_id", "extracted_text · embedding_signature", "chunk_size · chunk_overlap · chunk_count", "created_at · updated_at · processed_at"], "#635bdf")[0])
+    b.append(table(750, 140, 450, "chunks", ["PK id", "FK document_id → documents.id", "position · page · heading", "text · start_char · end_char", "embedding BLOB · dimensions", "UNIQUE(document_id, position)"], "#635bdf")[0])
+    b.append(table(1400, 140, 340, "app_settings", ["PK id = 1", "values_json JSON", "settings_version = 2", "UI overrides defaults"], "#697180")[0])
+    b.append(table(60, 570, 450, "conversations", ["PK id", "title · document_ids JSON", "is_evaluation", "created_at · updated_at"], "#635bdf")[0])
+    b.append(table(750, 570, 450, "messages", ["PK id", "FK conversation_id → conversations.id", "role · content · sources JSON", "status · error · standalone_question", "created_at"], "#635bdf")[0])
+    b.append(table(1400, 570, 340, "feedback", ["PK/FK message_id → messages.id", "rating · reasons JSON", "comment · question", "source_ids JSON", "created_at · updated_at"], "#635bdf")[0])
+    b.append(table(750, 940, 450, "request_logs", ["PK id = request_id", "conversation_id · message_id (logical)", "source_type · question_preview", "retrieval / generation / total ms", "found/used chunks · models/tokens/cost", "status · error · warnings"], "#18795b")[0])
+    b += [
+        line("M510 270 H745", "1 : N", 628, 250),
+        line("M510 665 H745", "1 : N", 628, 645),
+        line("M1200 665 H1395", "1 : 1", 1298, 645),
+        line("M285 750 V1045 H745", "1 : N", 515, 1025),
+        line("M975 750 V935", "1 : N", 1030, 865),
+    ]
+    b.append('<text x="60" y="1190" font-family="Segoe UI,sans-serif" font-size="13" fill="#697180">ON DELETE CASCADE: documents → chunks; conversations → messages; messages → feedback. request_logs хранит логические связи без обязательного FK.</text>')
+    render("database-core", "SQLite — основной RAG и история", "PK/FK выделены цветом. JSON хранится как TEXT; embeddings — BLOB float32.", 1800, 1230, "".join(b))
 
-def evaluation():
-    b=[]
-    specs=[(45,120,350,"request_logs",["PK id = request_id","source_type chat/evaluation","question_preview · status","timings · tokens · cost"]),(460,120,370,"retrieval_audits",["PK/FK request_id → request_logs.id","original_question · history JSON","standalone_query · rewrite diagnostics","config_snapshot JSON · prompt hash","raw/final answer · citations JSON","outcome · insufficient/error · llm_called"]),(920,120,390,"retrieval_candidates",["PK id","FK audit_id → retrieval_audits.request_id","chunk/document IDs · page/heading","raw_score · original_rank · preview","threshold/dedup/top_k/context/cited","rejection_reason"]),(45,590,330,"evaluation_datasets",["PK id","name · description · version","created_at · updated_at"]),(450,590,350,"evaluation_cases",["PK id","FK dataset_id → datasets.id","question · expected_answer","should_answer · expected sources JSON","locator · tags · notes · enabled"]),(875,590,350,"evaluation_runs",["PK id","FK dataset_id → datasets.id","dataset_version · parent_run_id","config_snapshot · case_ids JSON","status · progress · cancel_requested"]),(1270,590,290,"evaluation_results",["PK id","FK run_id → runs.id","FK case_id → cases.id","FK request_id → request_logs.id","answer/sources/metrics JSON","manual review fields"])]
-    for x,y,w,t,f in specs:
-        s,h=table(x,y,w,t,f,"#18795b");b.append(s)
-    b += [edge("M395 225 H455","1 : 1",410,210),edge("M830 225 H915","1 : N",850,210),edge("M210 400 V585","1 : N datasets→cases",225,490),edge("M385 700 H445","1 : N",400,685),edge("M385 760 H760 V805 H1040 V850","1 : N runs",400,745),edge("M1225 720 H1265","1 : N",1235,705),edge("M800 720 H850 V850 H1265","1 : N cases→results",815,705),edge("M1420 585 V400 H220 V325","N : 1 request_id",1435,490)]
-    render("database-diagnostics-evaluation","SQLite — diagnostics и evaluation","".join(b))
 
-core();evaluation();print("Generated database-core and database-diagnostics-evaluation")
+def diagnostics():
+    b = []
+    b.append('<text x="55" y="120" font-family="Segoe UI,sans-serif" font-size="18" font-weight="600" fill="#303746">Retrieval audit — один production запрос</text>')
+    b.append(table(55, 150, 430, "request_logs", ["PK id = request_id", "source_type chat / evaluation", "question_preview · status", "timings · tokens · cost"], "#18795b")[0])
+    b.append(table(600, 150, 520, "retrieval_audits", ["PK/FK request_id → request_logs.id", "original_question · history JSON", "standalone_query · rewrite diagnostics", "config_snapshot JSON · prompt hash", "raw/final answer · citations JSON", "outcome · insufficient/error · llm_called"], "#18795b")[0])
+    b.append(table(1240, 150, 500, "retrieval_candidates", ["PK id", "FK audit_id → retrieval_audits.request_id", "chunk/document IDs · page/heading", "raw_score · original_rank · preview", "threshold/dedup/top_k/context/cited", "rejection_reason"], "#18795b")[0])
+    b += [line("M485 255 H595", "1 : 1", 540, 235), line("M1120 255 H1235", "1 : N", 1178, 235)]
+    b.append('<text x="55" y="535" font-family="Segoe UI,sans-serif" font-size="18" font-weight="600" fill="#303746">Evaluation — исторические запуски и ручная проверка</text>')
+    b.append(table(55, 570, 350, "evaluation_datasets", ["PK id", "name · description · version", "created_at · updated_at"], "#635bdf")[0])
+    b.append(table(500, 570, 410, "evaluation_cases", ["PK id", "FK dataset_id → evaluation_datasets.id", "question · expected_answer", "should_answer · expected sources JSON", "locator · tags · notes · enabled"], "#635bdf")[0])
+    b.append(table(1005, 570, 370, "evaluation_runs", ["PK id", "FK dataset_id → evaluation_datasets.id", "dataset_version · parent_run_id", "config_snapshot · case_ids JSON", "status · progress · cancel_requested"], "#635bdf")[0])
+    b.append(table(1470, 570, 285, "evaluation_results", ["PK id", "FK run_id → evaluation_runs.id", "FK case_id → evaluation_cases.id", "FK request_id → request_logs.id", "answer/sources/metrics JSON", "manual review fields"], "#635bdf")[0])
+    b += [
+        line("M405 675 H495", "1 : N", 450, 655),
+        line("M1375 675 H1465", "1 : N", 1420, 655),
+        line("M230 570 V510 H1190 V565", "1 : N runs", 710, 490),
+        line("M705 750 V885 H1620 V760", "1 : N results", 1160, 865),
+    ]
+    b.append('<text x="55" y="970" font-family="Segoe UI,sans-serif" font-size="13" fill="#697180">evaluation_results.request_id связывает каждый case с request_logs и, далее, с retrieval_audits/candidates. Отдельная линия через схему не нужна.</text>')
+    render("database-diagnostics-evaluation", "SQLite — diagnostics и evaluation", "Чистые ортогональные связи; audit и evaluation показаны как отдельные контуры.", 1800, 1030, "".join(b))
+
+
+core(); diagnostics()
+print("Regenerated clean ERD diagrams")
