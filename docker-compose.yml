@@ -1,10 +1,30 @@
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ka
+      POSTGRES_PASSWORD: ${KA_POSTGRES_PASSWORD:-ka}
+      POSTGRES_DB: knowledge_assistant
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ka -d knowledge_assistant"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
   knowledge-assistant:
     build: .
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "8000:8000"
     environment:
       KA_DATA_DIR: /data
+      KA_DATABASE_URL: postgresql+psycopg://ka:${KA_POSTGRES_PASSWORD:-ka}@db:5432/knowledge_assistant
       KA_LLM_PROVIDER: zai
       KA_LLM_MODEL: glm-5.3-flash
       KA_LLM_BASE_URL: https://api.z.ai/api/coding/paas/v4
@@ -24,3 +44,4 @@ services:
 
 volumes:
   knowledge-data:
+  postgres-data:

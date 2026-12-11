@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from app.providers import ModelGateway
+from app.providers.gateway import ModelGateway
 
 
 class FakeLocalModel:
@@ -19,7 +19,7 @@ class FakeLocalModel:
 @pytest.mark.asyncio
 async def test_local_e5_uses_query_and_passage_prefixes(monkeypatch):
     model = FakeLocalModel()
-    monkeypatch.setattr("app.providers._get_local_model", lambda name: model)
+    monkeypatch.setattr("app.providers.gateway._get_local_model", lambda name: model)
     settings = {
         "embedding_provider": "local",
         "embedding_model": "intfloat/multilingual-e5-small",

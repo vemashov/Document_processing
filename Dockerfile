@@ -17,4 +17,4 @@ COPY --from=frontend-build /app/frontend/dist ./frontend/dist
 RUN mkdir -p /data
 EXPOSE 8000
 VOLUME ["/data"]
-CMD ["uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000"]

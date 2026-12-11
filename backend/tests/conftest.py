@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from app.config import AppConfig, DEFAULT_SETTINGS
-from app.db import Database
-from app.utils import new_id, serialize_embedding, utc_now
+from app.core.config import AppConfig, DEFAULT_SETTINGS
+from app.core.database import Database
+from app.shared.utils import new_id, serialize_embedding, utc_now
 
 
 @pytest.fixture
@@ -82,9 +82,12 @@ def insert_indexed_document(database: Database, settings: dict):
                 now,
             ),
         )
-        database.execute(
-            """
-            INSERT INTO chunks(
+        if database.is_postgres:
+            database.execute("INSERT INTO chunks(id, document_id, position, page, heading, text, start_char, end_char, embedding, dimensions, embedding_vector) VALUES(?, ?, 0, ?, ?, ?, 0, ?, ?, ?, CAST(? AS vector))", (new_id(), document_id, page, heading, text, len(text), serialize_embedding(vector), len(vector), "[" + ",".join(str(value) for value in vector) + "]"))
+        else:
+            database.execute(
+                """
+                INSERT INTO chunks(
                 id, document_id, position, page, heading, text,
                 start_char, end_char, embedding, dimensions
             ) VALUES(?, ?, 0, ?, ?, ?, 0, ?, ?, ?)

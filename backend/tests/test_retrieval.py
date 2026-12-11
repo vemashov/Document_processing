@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.db import Database
-from app.retrieval import Retriever
+from app.core.database import Database
+from app.retrieval.service import Retriever
 
 
 class FakeGateway:
@@ -26,7 +26,7 @@ async def test_retrieval_ranks_and_filters_documents(database: Database, insert_
     wanted = insert_indexed_document("Return period is thirty days", [1.0, 0.0], page=4)
     insert_indexed_document("Unrelated cooking recipe", [0.0, 1.0])
     FakeGateway.calls = 0
-    monkeypatch.setattr("app.retrieval.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.retrieval.service.ModelGateway", FakeGateway)
     retriever = Retriever(database)
     results = await retriever.search("What is the return period?", settings)
     assert [item.document_id for item in results] == [wanted]
@@ -41,7 +41,7 @@ async def test_retrieval_ranks_and_filters_documents(database: Database, insert_
 @pytest.mark.asyncio
 async def test_deleted_document_is_not_returned(database: Database, insert_indexed_document, settings, monkeypatch):
     document_id = insert_indexed_document("Confidential return rule", [1.0, 0.0])
-    monkeypatch.setattr("app.retrieval.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.retrieval.service.ModelGateway", FakeGateway)
     assert await Retriever(database).search("return", settings)
     database.execute("DELETE FROM documents WHERE id = ?", (document_id,))
     assert await Retriever(database).search("return", settings) == []
@@ -51,6 +51,6 @@ async def test_deleted_document_is_not_returned(database: Database, insert_index
 @pytest.mark.asyncio
 async def test_embedding_model_change_does_not_mix_indexes(database: Database, insert_indexed_document, settings, monkeypatch):
     insert_indexed_document("Return policy", [1.0, 0.0])
-    monkeypatch.setattr("app.retrieval.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.retrieval.service.ModelGateway", FakeGateway)
     changed = {**settings, "embedding_model": "another-model"}
     assert await Retriever(database).search("return", changed) == []

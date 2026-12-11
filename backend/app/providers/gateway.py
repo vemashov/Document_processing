@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .config import ROOT_DIR, api_key_for
+from ..core.config import ROOT_DIR, api_key_for
 
 
 _LOCAL_MODELS: dict[str, Any] = {}

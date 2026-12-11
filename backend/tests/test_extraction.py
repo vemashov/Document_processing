@@ -4,8 +4,8 @@ import pytest
 from docx import Document
 from reportlab.pdfgen import canvas
 
-from app.chunking import chunk_document
-from app.extraction import ExtractionError, extract_document
+from app.documents.chunking import chunk_document
+from app.documents.extraction import ExtractionError, extract_document
 
 
 def test_extract_markdown_preserves_headings(tmp_path: Path) -> None:
@@ -56,13 +56,13 @@ def test_empty_pdf_has_clear_ocr_error(tmp_path: Path, monkeypatch) -> None:
     pdf = canvas.Canvas(str(path))
     pdf.showPage()
     pdf.save()
-    monkeypatch.setattr("app.extraction.recognize_page", lambda page, cache_key: "")
+    monkeypatch.setattr("app.documents.extraction.recognize_page", lambda page, cache_key: "")
     with pytest.raises(ExtractionError, match="OCR"):
         extract_document(path, ".pdf")
 
 
 def test_pdf_quality_detector_rejects_garbled_font_mapping() -> None:
-    from app.extraction import _pdf_needs_ocr
+    from app.documents.extraction import _pdf_needs_ocr
 
     normal = "Конституция Российской Федерации гарантирует свободу мысли и слова. Статья 29."
     garbled = "3. Ðå\u2248æ\u03c0å Ñî¥å¿à ®å\u2202åðà\u221a\u03c0\u03c0 î\u2265 î¿ðå\u2248æ\u03c0\u03c0" * 10
@@ -75,7 +75,7 @@ def test_pdf_ocr_fallback_preserves_page_number(tmp_path: Path, monkeypatch) -> 
     pdf = canvas.Canvas(str(path))
     pdf.showPage()
     pdf.save()
-    monkeypatch.setattr("app.extraction.recognize_page", lambda page, cache_key: "Распознанный текст страницы")
+    monkeypatch.setattr("app.documents.extraction.recognize_page", lambda page, cache_key: "Распознанный текст страницы")
     result = extract_document(path, ".pdf")
     assert result.text == "Распознанный текст страницы"
     assert result.segments[0].page == 1

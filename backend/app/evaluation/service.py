@@ -7,10 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
-from .db import Database
-from .evaluation_metrics import case_metrics, summarize
-from .rag import RagService
-from .utils import new_id, parse_json_list, utc_now
+from ..core.database import Database
+from .metrics import case_metrics, summarize
+from ..rag.service import RagService
+from ..shared.utils import new_id, parse_json_list, utc_now
 
 
 logger = logging.getLogger(__name__)

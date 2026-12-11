@@ -2,7 +2,7 @@
 
 Локальное веб-приложение для вопросов по собственным PDF, DOCX, TXT и Markdown. Ответы формируются только из найденных фрагментов, содержат проверяемые ссылки `[1]`, `[2]` и список использованных источников.
 
-Версия 0.2.0 также включает Tesseract OCR, детальный retrieval audit и Evaluation Harness с ручной проверкой, сравнением запусков и JSON/CSV export.
+Версия 0.3.0 использует модульный backend, PostgreSQL + pgvector, SQLAlchemy и Alembic. Версия 0.2.0 включала Tesseract OCR, retrieval audit и Evaluation Harness.
 
 ![Пример интерфейса Evaluation Harness](docs/ui-example.png)
 
@@ -18,9 +18,9 @@
 
 ## Архитектура
 
-- **Backend:** Python 3.12, FastAPI, фоновая индексация в отдельном пуле потоков.
-- **Данные:** SQLite хранит документы, версии, фрагменты, embeddings, диалоги, настройки, оценки и журнал запросов. Файлы лежат в `data/uploads`.
-- **Поиск:** cosine similarity через NumPy по embeddings в SQLite. Для небольшой однопользовательской библиотеки не требуется отдельная векторная БД.
+- **Backend:** Python 3.12, FastAPI, доменные модули documents/conversations/retrieval/rag/diagnostics/evaluation, SQLAlchemy Core и Alembic.
+- **Данные:** PostgreSQL + pgvector хранит документы, версии, фрагменты, embeddings, диалоги, настройки, diagnostics и evaluation. Исходные файлы остаются в `data/uploads`. SQLite поддерживается как legacy/test adapter; старая SQLite-база не удаляется.
+- **Поиск:** точный pgvector cosine search в PostgreSQL; SQLite legacy использует NumPy. HNSW и приближённый поиск намеренно не включались до сравнения baseline.
 - **Frontend:** React, TypeScript, Vite; после сборки FastAPI сам раздаёт SPA.
 - **Модели:** LLM по умолчанию Z.AI Coding Plan (`glm-5.3-flash`), также доступны Kimi Platform и другой OpenAI-compatible HTTP API; embeddings локально через `intfloat/multilingual-e5-small`. API-ключи читаются только из серверного окружения.
 
@@ -44,7 +44,21 @@ export KA_ZAI_API_KEY="ваш-ключ"
 
 Для Kimi и другого OpenAI-compatible API поддерживаются `KA_KIMI_API_KEY`, `KA_LLM_API_KEY`, `KA_OPENAI_API_KEY` и `KA_EMBEDDING_API_KEY`. Не задавайте ключи в `frontend/.env`: Vite может включить их в браузерную сборку.
 
-### 2. Установите и запустите backend
+### 2. Поднимите PostgreSQL + pgvector
+
+```bash
+docker compose up -d db
+```
+
+Для локального backend без Docker app используйте `KA_DATABASE_URL` из `.env.example`. Применить миграции вручную:
+
+```bash
+alembic -c backend/alembic.ini upgrade head
+```
+
+Приложение также идемпотентно применяет initial schema при старте; Alembic используется как основной migration workflow для дальнейших изменений.
+
+### 3. Установите и запустите backend
 
 ```bash
 python -m venv .venv
@@ -61,7 +75,7 @@ uvicorn app.main:app --app-dir backend --reload --port 8000
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --port 8000
 ```
 
-### 3. Установите и запустите frontend
+### 4. Установите и запустите frontend
 
 Во втором терминале:
 
@@ -96,7 +110,9 @@ docker compose up --build
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `KA_DATA_DIR` | `./data` | БД и загруженные файлы |
+| `KA_DATA_DIR` | `./data` | Загруженные файлы, модели и OCR-кэш |
+| `KA_DATABASE_URL` | `postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant` | PostgreSQL + pgvector |
+| `KA_POSTGRES_PASSWORD` | `ka` только для local dev | Пароль PostgreSQL в Docker Compose |
 | `KA_MAX_UPLOAD_MB` | `25` | Лимит одного файла |
 | `KA_MAX_FILES_PER_UPLOAD` | `10` | Лимит числа файлов за запрос |
 | `KA_ALLOWED_ORIGINS` | локальные Vite URL | Разрешённые CORS origins |
@@ -258,3 +274,79 @@ Review coverage = 1/3 на момент экспорта
 3. Старые request_logs до audit-миграции не имеют подробных candidates/snapshot и отображаются с нулевым total_ms.
 
 Эти наблюдения являются отправной точкой для следующего согласованного этапа, а не основанием автоматически менять threshold или prompt.
+
+## PostgreSQL migration (0.3.0)
+
+Backend разделён на доменные модули: `documents`, `conversations`, `retrieval`, `rag`, `diagnostics`, `evaluation`, `providers`, `settings`, `core`. SQLAlchemy Core и Alembic находятся в infrastructure/core, HTTP API не изменился.
+
+PostgreSQL 16 + pgvector поднимается через `docker compose up -d db`. Основная БД задаётся `KA_DATABASE_URL`. Исходный SQLite не удаляется.
+
+Миграция существующих данных:
+
+```bash
+PYTHONPATH=backend python backend/scripts/migrate_sqlite_to_postgres.py \
+  data/knowledge_assistant.db \
+  postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant_v2
+```
+
+Скрипт копирует documents/chunks/conversations/messages/diagnostics/evaluation и материализует `chunks.embedding_vector`. Повторный запуск использует `ON CONFLICT DO NOTHING`; источник только читается.
+
+Проверка suite на PostgreSQL:
+
+```bash
+KA_TEST_DATABASE_URL=postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant \
+  python -m pytest backend/tests -q
+```
+
+Без `KA_TEST_DATABASE_URL` unit/integration suite продолжает использовать изолированные SQLite БД. Новые тестовые PostgreSQL schemas создаются отдельно для каждого test path.
+
+### Baseline PostgreSQL + pgvector
+
+```text
+SQLite baseline:    3917c441-9051-4333-b196-787b326fb2dc
+PostgreSQL repeat:  01f32609-8e8f-4319-8d37-e37e9c0ffff5
+Comparison export:  data/postgres-baseline-comparison.json
+Regressions:        []
+```
+
+Обе версии: Answer Rate 100%, Document/Source/Citation Hit 100%, Correct Abstention 0%, False Answer 100%, provider errors 0%. Известная no_answer проблема сохранена и не исправлялась вместе с инфраструктурной миграцией.
+
+Latency p50: 2759 ms (SQLite run) → 2154 ms (PostgreSQL run); p95: 2784 → 13484 ms, на втором запуске был cold start/внешняя генерация. Небольшой fixture не является нагрузочным тестом. HNSW, hybrid retrieval и reranking не включались.
+
+## Версионируемый реестр промтов
+
+Промты вынесены из `RagService` в `prompts/`:
+
+```text
+prompts/rag_answer.json
+prompts/rag_rewrite.json
+```
+
+Формат:
+
+```json
+{
+  "id": "rag.answer",
+  "versions": [
+    {"version": 1, "template": "...", "changelog": "..."}
+  ]
+}
+```
+
+`PromptRegistry` выбирает последнюю версию или явно заданную. `SYSTEM_PROMPT` оставлен как compatibility alias для существующих тестов/клиентов, а production generation и rewrite используют `PromptRegistry`.
+
+В `retrieval_audits.config_snapshot` сохраняются:
+
+- `prompt_name`;
+- `prompt_version`;
+- `system_prompt_sha256`.
+
+Переменные окружения:
+
+```text
+KA_PROMPTS_DIR=./prompts
+KA_RAG_ANSWER_VERSION=1
+KA_RAG_REWRITE_VERSION=1
+```
+
+Новая версия добавляется в массив `versions` новым объектом; старые записи не переписываются. Для сравнения изменений используйте один и тот же evaluation dataset и указывайте конкретную версию в config snapshot. API-ключи в реестр не входят.

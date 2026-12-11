@@ -112,7 +112,22 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 
 class Database:
-    def __init__(self, path: Path):
+    is_postgres = False
+
+    def __new__(cls, path: Path, database_url: str | None = None):
+        import hashlib
+        import os
+        from .postgres import PostgresDatabase
+        test_url = os.getenv("KA_TEST_DATABASE_URL")
+        url = test_url or database_url or os.getenv("KA_DATABASE_URL")
+        if url:
+            schema = "test_" + hashlib.sha256(str(path).encode()).hexdigest()[:16] if test_url else None
+            instance = PostgresDatabase(url, schema)
+            instance.initialize(Path(__file__).with_name("postgres_schema.sql"), DEFAULT_SETTINGS)
+            return instance
+        return super().__new__(cls)
+
+    def __init__(self, path: Path, database_url: str | None = None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.initialize()

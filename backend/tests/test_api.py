@@ -1,7 +1,13 @@
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
+from app.core.config import ROOT_DIR
+from pathlib import Path
 
+
+def test_project_root_after_modularization():
+    assert ROOT_DIR == Path(__file__).resolve().parents[2]
+
+from fastapi.testclient import TestClient
 from app.main import create_app
 
 
@@ -57,9 +63,20 @@ def test_settings_survive_database_restart(app_config):
     restarted.state.document_service.shutdown()
 
 
+def test_conversation_detail_roundtrip(app_config):
+    app = create_app(app_config)
+    with TestClient(app) as client:
+        created = client.post("/api/conversations", json={"title": "Проверка", "document_ids": []})
+        assert created.status_code == 201
+        detail = client.get(f"/api/conversations/{created.json()['id']}")
+        assert detail.status_code == 200
+        assert detail.json()["title"] == "Проверка"
+        assert detail.json()["messages"] == []
+
+
 def test_legacy_ollama_settings_are_migrated(app_config):
-    from app.config import DEFAULT_SETTINGS
-    from app.db import Database
+    from app.core.config import DEFAULT_SETTINGS
+    from app.core.database import Database
 
     database = Database(app_config.database_path)
     database.save_settings(

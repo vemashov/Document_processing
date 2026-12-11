@@ -6,9 +6,9 @@ from typing import Any
 
 import numpy as np
 
-from .db import Database
-from .providers import ModelGateway
-from .utils import deserialize_embedding
+from ..core.database import Database
+from ..providers.gateway import ModelGateway
+from ..shared.utils import deserialize_embedding
 
 
 @dataclass
@@ -125,24 +125,44 @@ class Retriever:
             placeholders = ",".join("?" for _ in document_ids)
             query_sql += f" AND d.id IN ({placeholders})"
             query_params.extend(document_ids)
-        rows = self.database.fetch_all(query_sql, tuple(query_params))
+        if self.database.is_postgres:
+            vector_literal = "[" + ",".join(str(value) for value in query_vector) + "]"
+            pg_sql = """
+                SELECT c.*, d.name AS document_name, d.version,
+                    1 - (c.embedding_vector <=> CAST(? AS vector)) AS pg_score
+                FROM chunks c JOIN documents d ON d.id = c.document_id
+                WHERE d.active = 1 AND d.status = 'ready' AND d.embedding_signature = ?
+            """
+            pg_params: list[Any] = [vector_literal, signature]
+            if document_ids:
+                placeholders = ",".join("?" for _ in document_ids)
+                pg_sql += f" AND d.id IN ({placeholders})"
+                pg_params.extend(document_ids)
+            rows = self.database.fetch_all(pg_sql, tuple(pg_params))
+            scored: list[tuple[RetrievedChunk, float]] = [(RetrievedChunk(
+                id=row["id"], document_id=row["document_id"], document_name=row["document_name"],
+                version=row["version"], page=row["page"], heading=row["heading"], text=row["text"],
+                position=row["position"], score=float(row["pg_score"]),
+            ), float(row["pg_score"])) for row in rows if row["pg_score"] is not None]
+        else:
+            rows = self.database.fetch_all(query_sql, tuple(query_params))
+            scored = []
+            for row in rows:
+                if row["dimensions"] != query_vector.shape[0]:
+                    continue
+                vector = deserialize_embedding(row["embedding"])
+                norm = float(np.linalg.norm(vector))
+                if norm == 0:
+                    continue
+                score = float(np.dot(query_vector, vector) / (query_norm * norm))
+                chunk = RetrievedChunk(
+                    id=row["id"], document_id=row["document_id"],
+                    document_name=row["document_name"], version=row["version"],
+                    page=row["page"], heading=row["heading"], text=row["text"],
+                    position=row["position"], score=score,
+                )
+                scored.append((chunk, score))
         audit.found = len(rows)
-        scored: list[tuple[RetrievedChunk, float]] = []
-        for row in rows:
-            if row["dimensions"] != query_vector.shape[0]:
-                continue
-            vector = deserialize_embedding(row["embedding"])
-            norm = float(np.linalg.norm(vector))
-            if norm == 0:
-                continue
-            score = float(np.dot(query_vector, vector) / (query_norm * norm))
-            chunk = RetrievedChunk(
-                id=row["id"], document_id=row["document_id"],
-                document_name=row["document_name"], version=row["version"],
-                page=row["page"], heading=row["heading"], text=row["text"],
-                position=row["position"], score=score,
-            )
-            scored.append((chunk, score))
         scored.sort(key=lambda item: item[1], reverse=True)
 
         threshold = float(settings["similarity_threshold"])

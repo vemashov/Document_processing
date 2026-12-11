@@ -8,11 +8,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .chunking import chunk_document
-from .config import AppConfig
-from .db import Database
+from ..core.config import AppConfig
+from ..core.database import Database
 from .extraction import ExtractionError, extract_document
-from .providers import ModelGateway, ProviderError, safe_error
-from .utils import new_id, serialize_embedding, utc_now
+from ..providers.gateway import ModelGateway, ProviderError, safe_error
+from ..shared.utils import new_id, serialize_embedding, utc_now
 
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,20 @@ class DocumentService:
             with self.database.connect() as connection:
                 connection.execute("BEGIN")
                 connection.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
-                connection.executemany(
+                if self.database.is_postgres:
+                    connection.executemany(
+                        """
+                        INSERT INTO chunks(id, document_id, position, page, heading, text,
+                            start_char, end_char, embedding, dimensions, embedding_vector)
+                        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS vector))
+                        """,
+                        [(new_id(), document_id, chunk.position, chunk.page, chunk.heading, chunk.text,
+                          chunk.start_char, chunk.end_char, serialize_embedding(vector), len(vector),
+                          "[" + ",".join(str(value) for value in vector) + "]")
+                         for chunk, vector in zip(chunks, embeddings, strict=True)],
+                    )
+                else:
+                    connection.executemany(
                     """
                     INSERT INTO chunks(
                         id, document_id, position, page, heading, text,

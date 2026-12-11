@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 
-from app.evaluation import EvaluationService
-from app.providers import GenerationResult
-from app.rag import RagService, SYSTEM_PROMPT
-from app.utils import utc_now
+from app.evaluation.service import EvaluationService
+from app.providers.gateway import GenerationResult
+from app.rag.service import RagService, SYSTEM_PROMPT
+from app.shared.utils import utc_now
 
 
 class FakeGateway:
@@ -14,7 +14,7 @@ class FakeGateway:
     async def embed(self, texts, **kwargs): return [[1.0, 0.0] for _ in texts]
     async def generate(self, messages, max_tokens=None):
         if self.fail:
-            from app.providers import ProviderError
+            from app.providers.gateway import ProviderError
             raise ProviderError("temporary")
         return GenerationResult("30 дней [1].", 10, 5)
     async def close(self): pass
@@ -22,8 +22,8 @@ class FakeGateway:
 
 def prepare(database, insert_indexed_document, monkeypatch):
     document_id = insert_indexed_document("Срок возврата — 30 дней.", [1.0, 0.0])
-    monkeypatch.setattr("app.rag.ModelGateway", FakeGateway)
-    monkeypatch.setattr("app.retrieval.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.rag.service.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.retrieval.service.ModelGateway", FakeGateway)
     rag = RagService(database)
     service = EvaluationService(database, rag)
     service.executor.submit = lambda fn, *args: fn(*args)

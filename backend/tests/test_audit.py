@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from app.providers import GenerationResult
-from app.rag import RagService
-from app.utils import new_id, utc_now
+from app.providers.gateway import GenerationResult
+from app.rag.service import RagService
+from app.shared.utils import new_id, utc_now
 
 
 class Gateway:
@@ -20,8 +20,8 @@ class Gateway:
 @pytest.fixture
 def gateway(monkeypatch):
     Gateway.answer = "Ответ [99]."
-    monkeypatch.setattr("app.rag.ModelGateway", Gateway)
-    monkeypatch.setattr("app.retrieval.ModelGateway", Gateway)
+    monkeypatch.setattr("app.rag.service.ModelGateway", Gateway)
+    monkeypatch.setattr("app.retrieval.service.ModelGateway", Gateway)
     return Gateway
 
 
@@ -37,6 +37,8 @@ async def test_citation_audit_and_snapshot(database, insert_indexed_document, co
     assert audit["llm_called"] == 1
     snapshot = json.loads(audit["config_snapshot"])
     assert snapshot["system_prompt_sha256"]
+    assert snapshot["prompt_name"] == "rag.answer"
+    assert snapshot["prompt_version"] == 1
     assert "KA_ZAI_API_KEY" not in audit["config_snapshot"]
 
 
@@ -51,11 +53,14 @@ async def test_no_generation_is_explicit(database, insert_indexed_document, conv
 
 
 def test_migrations_are_additive_and_idempotent(tmp_path):
-    from app.db import Database
+    from app.core.database import Database
     path = tmp_path / "db.sqlite"
     first = Database(path)
     first.execute("INSERT INTO evaluation_datasets(id, name, description, version, created_at, updated_at) VALUES('d', 'Dataset', '', 1, ?, ?)", (utc_now(), utc_now()))
     second = Database(path)
     assert second.fetch_one("SELECT * FROM evaluation_datasets WHERE id = 'd'")["name"] == "Dataset"
-    columns = {row["name"] for row in second.fetch_all("PRAGMA table_info(request_logs)")}
+    if second.is_postgres:
+        columns = {row["column_name"] for row in second.fetch_all("SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = 'request_logs'", (second.schema,))}
+    else:
+        columns = {row["name"] for row in second.fetch_all("PRAGMA table_info(request_logs)")}
     assert {"source_type", "question_preview", "total_ms", "rewrite_warning", "citation_warning"} <= columns

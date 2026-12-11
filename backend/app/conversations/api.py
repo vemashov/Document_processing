@@ -7,8 +7,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from ..schemas import AskRequest, ConversationCreate, ConversationUpdate, FeedbackRequest
-from ..utils import conversation_dict, message_dict, new_id, parse_json_list, utc_now
+from ..core.schemas import AskRequest, ConversationCreate, ConversationUpdate, FeedbackRequest
+from ..shared.utils import conversation_dict, message_dict, new_id, parse_json_list, utc_now
 
 
 router = APIRouter(tags=["chats"])
@@ -65,7 +65,7 @@ def get_conversation(conversation_id: str, request: Request) -> dict:
     if row is None:
         raise HTTPException(404, "Диалог не найден")
     messages = database.fetch_all(
-        "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid",
+        "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, id",
         (conversation_id,),
     )
     return {**conversation_dict(row), "messages": [message_dict(item) for item in messages]}

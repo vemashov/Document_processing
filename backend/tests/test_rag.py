@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from app.db import Database
-from app.providers import GenerationResult
-from app.rag import INSUFFICIENT_RU, RagService, SYSTEM_PROMPT
-from app.utils import new_id, utc_now
+from app.core.database import Database
+from app.providers.gateway import GenerationResult
+from app.rag.service import INSUFFICIENT_RU, RagService, SYSTEM_PROMPT
+from app.shared.utils import new_id, utc_now
 
 
 class FakeGateway:
@@ -36,8 +36,8 @@ class FakeGateway:
 def fake_gateway(monkeypatch):
     FakeGateway.generation_calls = 0
     FakeGateway.answer = "Срок возврата составляет 30 дней [1]."
-    monkeypatch.setattr("app.rag.ModelGateway", FakeGateway)
-    monkeypatch.setattr("app.retrieval.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.rag.service.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.retrieval.service.ModelGateway", FakeGateway)
     return FakeGateway
 
 
@@ -95,11 +95,14 @@ async def test_contradictory_sources_can_both_be_cited(database, insert_indexed_
         (new_id(), new_id(), f"{settings['embedding_provider']}:{settings['embedding_model']}", now, now),
     )
     second_row = database.fetch_one("SELECT id FROM documents WHERE name = 'two.md'")
-    from app.utils import serialize_embedding
-    database.execute(
-        "INSERT INTO chunks(id, document_id, position, text, start_char, end_char, embedding, dimensions) VALUES(?, ?, 0, 'Срок возврата — 14 дней.', 0, 26, ?, 2)",
-        (new_id(), second_row["id"], serialize_embedding([0.99, 0.01])),
-    )
+    from app.shared.utils import serialize_embedding
+    if database.is_postgres:
+        database.execute("INSERT INTO chunks(id, document_id, position, text, start_char, end_char, embedding, dimensions, embedding_vector) VALUES(?, ?, 0, 'Срок возврата — 14 дней.', 0, 26, ?, 2, CAST(? AS vector))", (new_id(), second_row["id"], serialize_embedding([0.99, 0.01]), "[0.99,0.01]"))
+    else:
+        database.execute(
+            "INSERT INTO chunks(id, document_id, position, text, start_char, end_char, embedding, dimensions) VALUES(?, ?, 0, 'Срок возврата — 14 дней.', 0, 26, ?, 2)",
+            (new_id(), second_row["id"], serialize_embedding([0.99, 0.01])),
+        )
     fake_gateway.answer = "Документы противоречат: 30 дней [1], но 14 дней [2]."
     message = await RagService(database).ask(conversation, "Какой срок?", None)
     assert "противореч" in message["content"]

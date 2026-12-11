@@ -5,9 +5,9 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from ..config import DEFAULT_SETTINGS
-from ..providers import ModelGateway, ProviderError, safe_error
-from ..schemas import SettingsUpdate
+from ..core.config import DEFAULT_SETTINGS
+from ..providers.gateway import ModelGateway, ProviderError, safe_error
+from ..core.schemas import SettingsUpdate
 
 
 router = APIRouter(prefix="/settings", tags=["settings"])

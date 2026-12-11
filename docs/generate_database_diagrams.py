@@ -42,7 +42,7 @@ def render(name, title, subtitle, width, height, body):
 def core():
     b = []
     b.append(table(60, 140, 450, "documents", ["PK id", "family_id · name · format · sha256", "version · status · active", "pending_activation · replace_id", "extracted_text · embedding_signature", "chunk_size · chunk_overlap · chunk_count", "created_at · updated_at · processed_at"], "#635bdf")[0])
-    b.append(table(750, 140, 450, "chunks", ["PK id", "FK document_id → documents.id", "position · page · heading", "text · start_char · end_char", "embedding BLOB · dimensions", "UNIQUE(document_id, position)"], "#635bdf")[0])
+    b.append(table(750, 140, 450, "chunks", ["PK id", "FK document_id → documents.id", "position · page · heading", "text · start_char · end_char", "embedding BYTEA · embedding_vector vector", "UNIQUE(document_id, position)"], "#635bdf")[0])
     b.append(table(1400, 140, 340, "app_settings", ["PK id = 1", "values_json JSON", "settings_version = 2", "UI overrides defaults"], "#697180")[0])
     b.append(table(60, 570, 450, "conversations", ["PK id", "title · document_ids JSON", "is_evaluation", "created_at · updated_at"], "#635bdf")[0])
     b.append(table(750, 570, 450, "messages", ["PK id", "FK conversation_id → conversations.id", "role · content · sources JSON", "status · error · standalone_question", "created_at"], "#635bdf")[0])
@@ -56,7 +56,7 @@ def core():
         line("M975 750 V935", "1 : N", 1030, 865),
     ]
     b.append('<text x="60" y="1190" font-family="Segoe UI,sans-serif" font-size="13" fill="#697180">ON DELETE CASCADE: documents → chunks; conversations → messages; messages → feedback. request_logs хранит логические связи без обязательного FK.</text>')
-    render("database-core", "SQLite — основной RAG и история", "PK/FK выделены цветом. JSON хранится как TEXT; embeddings — BLOB float32.", 1800, 1230, "".join(b))
+    render("database-core", "PostgreSQL + pgvector — основной RAG и история", "PK/FK выделены цветом. JSON хранится как TEXT в текущей миграции; embeddings — BYTEA + pgvector vector.", 1800, 1230, "".join(b))
 
 
 def diagnostics():
@@ -78,7 +78,7 @@ def diagnostics():
         line("M705 750 V885 H1620 V760", "1 : N results", 1160, 865),
     ]
     b.append('<text x="55" y="970" font-family="Segoe UI,sans-serif" font-size="13" fill="#697180">evaluation_results.request_id связывает каждый case с request_logs и, далее, с retrieval_audits/candidates. Отдельная линия через схему не нужна.</text>')
-    render("database-diagnostics-evaluation", "SQLite — diagnostics и evaluation", "Чистые ортогональные связи; audit и evaluation показаны как отдельные контуры.", 1800, 1030, "".join(b))
+    render("database-diagnostics-evaluation", "PostgreSQL + pgvector — diagnostics и evaluation", "Чистые ортогональные связи; audit и evaluation показаны как отдельные контуры.", 1800, 1030, "".join(b))
 
 
 core(); diagnostics()

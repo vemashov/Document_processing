@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 
-from ..utils import document_dict, new_id, safe_filename, utc_now
+from ..shared.utils import document_dict, new_id, safe_filename, utc_now
 
 
 router = APIRouter(prefix="/documents", tags=["documents"])

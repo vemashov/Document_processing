@@ -9,9 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import chats, diagnostics, documents, evaluation, settings
-from .config import AppConfig
-from .db import Database
+from .documents.api import router as documents_router
+from .conversations.api import router as conversations_router
+from .diagnostics.api import router as diagnostics_router
+from .evaluation.api import router as evaluation_router
+from .settings.api import router as settings_router
+from .core.config import AppConfig
+from .core.database import Database
 from .documents import DocumentService
 from .evaluation import EvaluationService
 from .rag import RagService
@@ -35,8 +39,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     config = config or AppConfig.from_env()
     config.data_dir.mkdir(parents=True, exist_ok=True)
     config.uploads_dir.mkdir(parents=True, exist_ok=True)
-    database = Database(config.database_path)
-    app = FastAPI(title="Knowledge Assistant", version="0.2.0", lifespan=lifespan)
+    database = Database(config.database_path, config.database_url or None)
+    app = FastAPI(title="Knowledge Assistant", version="0.3.0", lifespan=lifespan)
     app.state.config = config
     app.state.database = database
     app.state.document_service = DocumentService(database, config)
@@ -62,11 +66,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     def health() -> dict:
         return {"status": "ok"}
 
-    app.include_router(documents.router, prefix="/api")
-    app.include_router(chats.router, prefix="/api")
-    app.include_router(settings.router, prefix="/api")
-    app.include_router(diagnostics.router, prefix="/api")
-    app.include_router(evaluation.router, prefix="/api")
+    app.include_router(documents_router, prefix="/api")
+    app.include_router(conversations_router, prefix="/api")
+    app.include_router(settings_router, prefix="/api")
+    app.include_router(diagnostics_router, prefix="/api")
+    app.include_router(evaluation_router, prefix="/api")
 
     frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if (frontend_dist / "assets").exists():

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.documents import DocumentService
+from app.documents.service import DocumentService
 
 
 class FakeGateway:
@@ -41,7 +41,7 @@ def create(service: DocumentService, name: str, content: str, **kwargs):
 
 @pytest.mark.asyncio
 async def test_processing_and_reindexing_are_idempotent(database, app_config, monkeypatch):
-    monkeypatch.setattr("app.documents.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.documents.service.ModelGateway", FakeGateway)
     service = DocumentService(database, app_config)
     created = create(service, "policy", "# Returns\n\nItems can be returned within 30 days.")
     await service.process(created["id"])
@@ -60,7 +60,7 @@ async def test_processing_and_reindexing_are_idempotent(database, app_config, mo
 
 @pytest.mark.asyncio
 async def test_new_version_activates_only_after_success(database, app_config, monkeypatch):
-    monkeypatch.setattr("app.documents.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.documents.service.ModelGateway", FakeGateway)
     service = DocumentService(database, app_config)
     old = create(service, "old", "Current policy")
     await service.process(old["id"])
@@ -81,7 +81,7 @@ async def test_new_version_activates_only_after_success(database, app_config, mo
 
 @pytest.mark.asyncio
 async def test_failed_file_does_not_break_existing_document(database, app_config, monkeypatch):
-    monkeypatch.setattr("app.documents.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.documents.service.ModelGateway", FakeGateway)
     service = DocumentService(database, app_config)
     good = create(service, "good", "Valid document")
     await service.process(good["id"])
@@ -97,7 +97,7 @@ async def test_failed_file_does_not_break_existing_document(database, app_config
 
 @pytest.mark.asyncio
 async def test_replace_deletes_old_version_after_success(database, app_config, monkeypatch):
-    monkeypatch.setattr("app.documents.ModelGateway", FakeGateway)
+    monkeypatch.setattr("app.documents.service.ModelGateway", FakeGateway)
     service = DocumentService(database, app_config)
     old = create(service, "old", "Same content")
     await service.process(old["id"])

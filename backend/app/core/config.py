@@ -3,11 +3,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-
 from dotenv import load_dotenv
 
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+ROOT_DIR = Path(__file__).resolve().parents[3]
 load_dotenv(ROOT_DIR / ".env")
 
 
@@ -24,6 +23,7 @@ class AppConfig:
     max_upload_mb: int
     max_files_per_upload: int
     allowed_origins: tuple[str, ...]
+    database_url: str = ""
 
     @classmethod
     def from_env(cls) -> "AppConfig":
@@ -40,6 +40,7 @@ class AppConfig:
             max_upload_mb=max(1, _int_env("KA_MAX_UPLOAD_MB", 25)),
             max_files_per_upload=max(1, _int_env("KA_MAX_FILES_PER_UPLOAD", 10)),
             allowed_origins=origins,
+            database_url=os.getenv("KA_DATABASE_URL", "postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant"),
         )
 
     @property

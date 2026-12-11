@@ -9,9 +9,9 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ..evaluation import result_dict
-from ..evaluation_metrics import compare_runs
-from ..utils import new_id, parse_json_list, utc_now
+from .service import result_dict
+from .metrics import compare_runs
+from ..shared.utils import new_id, parse_json_list, utc_now
 
 
 router = APIRouter(prefix="/evaluation", tags=["evaluation"])

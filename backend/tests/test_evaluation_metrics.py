@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.evaluation_metrics import case_metrics, compare_runs, percentile, summarize
+from app.evaluation.metrics import case_metrics, compare_runs, percentile, summarize
 
 
 def case(**kwargs):

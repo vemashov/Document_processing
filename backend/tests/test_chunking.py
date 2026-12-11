@@ -1,5 +1,5 @@
-from app.chunking import chunk_document
-from app.extraction import ExtractedDocument, TextSegment
+from app.documents.chunking import chunk_document
+from app.documents.extraction import ExtractedDocument, TextSegment
 
 
 def test_chunking_respects_size_and_source_positions() -> None:
