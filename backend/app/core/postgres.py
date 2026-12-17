@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import create_engine, text
@@ -30,12 +30,19 @@ class PostgresResult:
     def __init__(self, result: Any):
         self.result = result
 
+    @staticmethod
+    def _row(row: Any) -> dict:
+        return {
+            key: value.isoformat() if isinstance(value, datetime) else value
+            for key, value in row._mapping.items()
+        }
+
     def fetchone(self):
         row = self.result.fetchone()
-        return dict(row._mapping) if row else None
+        return self._row(row) if row else None
 
     def fetchall(self):
-        return [dict(row._mapping) for row in self.result.fetchall()]
+        return [self._row(row) for row in self.result.fetchall()]
 
 
 class PostgresConnection:
@@ -45,9 +52,6 @@ class PostgresConnection:
     def execute(self, query: str, params: tuple[Any, ...] = ()) -> Any:
         if query.strip().upper() in {"BEGIN", "COMMIT", "ROLLBACK"}:
             return None
-        if query.lstrip().upper().startswith("INSERT OR IGNORE"):
-            query = query.replace("INSERT OR IGNORE", "INSERT", 1) + " ON CONFLICT DO NOTHING"
-        query = query.replace("datetime('now')", "NOW()")
         sql, values = sql_and_params(query, params)
         return PostgresResult(self.raw.execute(text(sql), values))
 
@@ -87,22 +91,13 @@ class PostgresDatabase:
                 connection.close()
         return manager()
 
-    def initialize(self, schema_file: Path, default_settings: dict) -> None:
-        import json
+    def initialize(self) -> None:
+        from .alembic_runner import upgrade_database
+
         if self.schema:
             with self.engine.begin() as connection:
                 connection.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
-        ddl = schema_file.read_text(encoding="utf-8")
-        with self.engine.begin() as connection:
-            if self.schema:
-                connection.exec_driver_sql(f'SET search_path TO "{self.schema}", public')
-            for statement in ddl.split(";"):
-                if statement.strip():
-                    connection.exec_driver_sql(statement)
-            if self.schema:
-                connection.exec_driver_sql(f'SET search_path TO "{self.schema}", public')
-            connection.execute(text("INSERT INTO app_settings(id, values_json) VALUES(1, :value) ON CONFLICT(id) DO NOTHING"), {"value": json.dumps(default_settings)})
-            connection.execute(text("UPDATE evaluation_runs SET status = 'interrupted', finished_at = COALESCE(finished_at, NOW()::text) WHERE status IN ('pending', 'running')"))
+        upgrade_database(self.url, self.schema)
 
     def fetch_one(self, query: str, params: tuple[Any, ...] = ()) -> dict | None:
         with self.connect() as connection:
@@ -121,30 +116,3 @@ class PostgresDatabase:
                 connection.exec_driver_sql(f'SET search_path TO "{self.schema}", public')
             wrapped = PostgresConnection(connection)
             wrapped.execute(query, params)
-
-    def get_settings(self) -> dict[str, object]:
-        from .config import DEFAULT_SETTINGS
-        row = self.fetch_one("SELECT values_json FROM app_settings WHERE id = 1")
-        stored = json_loads(row["values_json"]) if row else {}
-        values = {**DEFAULT_SETTINGS, **stored}
-        if int(stored.get("settings_version", 1)) < 2:
-            if stored.get("llm_provider") == "ollama":
-                for key in ("llm_provider", "llm_model", "llm_base_url", "temperature", "reasoning_effort", "thinking_enabled", "max_answer_tokens"):
-                    values[key] = DEFAULT_SETTINGS[key]
-            if stored.get("embedding_provider") == "ollama":
-                for key in ("embedding_provider", "embedding_model", "embedding_base_url"):
-                    values[key] = DEFAULT_SETTINGS[key]
-            if values["similarity_threshold"] == 0.25:
-                values["similarity_threshold"] = DEFAULT_SETTINGS["similarity_threshold"]
-            values["settings_version"] = 2
-            self.save_settings(values)
-        return values
-
-    def save_settings(self, values: dict[str, object]) -> None:
-        import json
-        self.execute("UPDATE app_settings SET values_json = ? WHERE id = 1", (json.dumps(values, ensure_ascii=False),))
-
-
-def json_loads(value: str) -> dict:
-    import json
-    return json.loads(value)

@@ -1,19 +1,24 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
+if not os.getenv("KA_TEST_DATABASE_URL"):
+    raise RuntimeError("Tests require an explicit KA_TEST_DATABASE_URL; there is no SQLite or production fallback")
+
 from app.core.config import AppConfig, DEFAULT_SETTINGS
 from app.core.database import Database
-from app.shared.utils import new_id, serialize_embedding, utc_now
+from app.shared.utils import new_id, utc_now
+from app.settings.repository import SettingsRepository
 
 
 @pytest.fixture
 def database(tmp_path: Path) -> Database:
-    database = Database(tmp_path / "test.db")
-    database.save_settings(
+    database = Database(tmp_path / "test-schema")
+    SettingsRepository(database).save(
         {
             **DEFAULT_SETTINGS,
             "embedding_provider": "fake",
@@ -58,6 +63,7 @@ def insert_indexed_document(database: Database, settings: dict):
         page: int | None = None,
         heading: str | None = None,
     ) -> str:
+        vector = list(vector) + [0.0] * (384 - len(vector))
         document_id = document_id or new_id()
         now = utc_now()
         database.execute(
@@ -74,7 +80,7 @@ def insert_indexed_document(database: Database, settings: dict):
                 name,
                 len(text),
                 document_id.replace("-", ""),
-                int(active),
+                active,
                 text,
                 f"{settings['embedding_provider']}:{settings['embedding_model']}",
                 now,
@@ -82,27 +88,7 @@ def insert_indexed_document(database: Database, settings: dict):
                 now,
             ),
         )
-        if database.is_postgres:
-            database.execute("INSERT INTO chunks(id, document_id, position, page, heading, text, start_char, end_char, embedding, dimensions, embedding_vector) VALUES(?, ?, 0, ?, ?, ?, 0, ?, ?, ?, CAST(? AS vector))", (new_id(), document_id, page, heading, text, len(text), serialize_embedding(vector), len(vector), "[" + ",".join(str(value) for value in vector) + "]"))
-        else:
-            database.execute(
-                """
-                INSERT INTO chunks(
-                id, document_id, position, page, heading, text,
-                start_char, end_char, embedding, dimensions
-            ) VALUES(?, ?, 0, ?, ?, ?, 0, ?, ?, ?)
-            """,
-            (
-                new_id(),
-                document_id,
-                page,
-                heading,
-                text,
-                len(text),
-                serialize_embedding(vector),
-                len(vector),
-            ),
-        )
+        database.execute("INSERT INTO chunks(id, document_id, position, page, heading, text, start_char, end_char, dimensions, embedding_vector) VALUES(?, ?, 0, ?, ?, ?, 0, ?, ?, CAST(? AS vector))", (new_id(), document_id, page, heading, text, len(text), len(vector), "[" + ",".join(str(value) for value in vector) + "]"))
         return document_id
 
     return insert

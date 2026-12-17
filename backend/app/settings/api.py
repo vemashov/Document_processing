@@ -32,20 +32,20 @@ def public_settings(values: dict) -> dict:
 
 @router.get("")
 def get_settings(request: Request) -> dict:
-    return public_settings(request.app.state.database.get_settings())
+    return public_settings(request.app.state.settings.get())
 
 
 @router.put("")
 def update_settings(settings: SettingsUpdate, request: Request) -> dict:
     values = {**settings.model_dump(), "settings_version": 2}
-    request.app.state.database.save_settings(values)
+    request.app.state.settings.save(values)
     return public_settings(values)
 
 
 @router.post("/reset")
 def reset_settings(request: Request) -> dict:
     values = dict(DEFAULT_SETTINGS)
-    request.app.state.database.save_settings(values)
+    request.app.state.settings.save(values)
     return public_settings(values)
 
 
@@ -53,7 +53,7 @@ def reset_settings(request: Request) -> dict:
 async def test_connection(
     request: Request, kind: Literal["llm", "embedding"] = Query(...)
 ) -> dict:
-    gateway = ModelGateway(request.app.state.database.get_settings())
+    gateway = ModelGateway(request.app.state.settings.get())
     try:
         message = await gateway.check_connection(kind)
         return {"ok": True, "message": message}

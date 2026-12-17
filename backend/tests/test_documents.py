@@ -12,7 +12,7 @@ class FakeGateway:
         self.settings = settings
 
     async def embed(self, texts, **kwargs):
-        return [[1.0, 0.0] for _ in texts]
+        return [[1.0, 0.0] + [0.0] * 382 for _ in texts]
 
     async def close(self):
         pass
@@ -111,4 +111,26 @@ async def test_replace_deletes_old_version_after_success(database, app_config, m
     await service.process(new["id"])
     assert database.fetch_one("SELECT * FROM documents WHERE id = ?", (old["id"],)) is None
     assert database.fetch_one("SELECT version FROM documents WHERE id = ?", (new["id"],))["version"] == 2
+    service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_reindex_rolls_back_chunk_replacement_on_vector_error(database, app_config, monkeypatch):
+    monkeypatch.setattr("app.documents.service.ModelGateway", FakeGateway)
+    service = DocumentService(database, app_config)
+    created = create(service, "policy", "Current return policy")
+    await service.process(created["id"])
+    before = database.fetch_one("SELECT active, version FROM documents WHERE id = ?", (created["id"],))
+    old_chunks = database.fetch_all("SELECT id FROM chunks WHERE document_id = ?", (created["id"],))
+
+    async def invalid_embeddings(*args, **kwargs):
+        return [[1.0, 0.0]]
+    monkeypatch.setattr(FakeGateway, "embed", invalid_embeddings)
+    from sqlalchemy.exc import DataError
+    with pytest.raises(DataError):
+        await service.process(created["id"])
+
+    after = database.fetch_one("SELECT active, version FROM documents WHERE id = ?", (created["id"],))
+    assert after == before
+    assert database.fetch_all("SELECT id FROM chunks WHERE document_id = ?", (created["id"],)) == old_chunks
     service.shutdown()

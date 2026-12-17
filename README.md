@@ -2,7 +2,7 @@
 
 Локальное веб-приложение для вопросов по собственным PDF, DOCX, TXT и Markdown. Ответы формируются только из найденных фрагментов, содержат проверяемые ссылки `[1]`, `[2]` и список использованных источников.
 
-Версия 0.3.0 использует модульный backend, PostgreSQL + pgvector, SQLAlchemy и Alembic. Версия 0.2.0 включала Tesseract OCR, retrieval audit и Evaluation Harness.
+Версия 0.4.0 полностью использует PostgreSQL + pgvector, нативные JSONB/BOOLEAN/TIMESTAMPTZ/vector(384), доменные repositories, SQLAlchemy и Alembic. SQLite runtime и test adapter удалены.
 
 ![Пример интерфейса Evaluation Harness](docs/ui-example.png)
 
@@ -11,16 +11,16 @@
 - [Текущая архитектура](docs/current-architecture.png)
 - [Потоки передачи данных](docs/data-flow.png)
 - [Процесс работы приложения](docs/application-process.png)
-- [SQLite: основной RAG и история](docs/database-core.png)
-- [SQLite: diagnostics и evaluation](docs/database-diagnostics-evaluation.png)
+- [PostgreSQL: основной RAG и история](docs/database-core.png)
+- [PostgreSQL: diagnostics и evaluation](docs/database-diagnostics-evaluation.png)
 
 Базы данных, загруженные документы, API-ключи, логи и скачанные модели не входят в репозиторий. Пример конфигурации без секретов — [`.env.example`](.env.example). Проект распространяется по [MIT License](LICENSE).
 
 ## Архитектура
 
 - **Backend:** Python 3.12, FastAPI, доменные модули documents/conversations/retrieval/rag/diagnostics/evaluation, SQLAlchemy Core и Alembic.
-- **Данные:** PostgreSQL + pgvector хранит документы, версии, фрагменты, embeddings, диалоги, настройки, diagnostics и evaluation. Исходные файлы остаются в `data/uploads`. SQLite поддерживается как legacy/test adapter; старая SQLite-база не удаляется.
-- **Поиск:** точный pgvector cosine search в PostgreSQL; SQLite legacy использует NumPy. HNSW и приближённый поиск намеренно не включались до сравнения baseline.
+- **Данные:** PostgreSQL + pgvector хранит документы, версии, фрагменты, `vector(384)`, диалоги, настройки, diagnostics и evaluation. Исходные файлы остаются в `data/uploads`. Старый SQLite-файл может остаться внешним архивом, но приложение его не открывает.
+- **Поиск:** точный pgvector cosine search в PostgreSQL. HNSW и приближённый поиск намеренно не включались до сравнения baseline.
 - **Frontend:** React, TypeScript, Vite; после сборки FastAPI сам раздаёт SPA.
 - **Модели:** LLM по умолчанию Z.AI Coding Plan (`glm-5.3-flash`), также доступны Kimi Platform и другой OpenAI-compatible HTTP API; embeddings локально через `intfloat/multilingual-e5-small`. API-ключи читаются только из серверного окружения.
 
@@ -56,7 +56,7 @@ docker compose up -d db
 alembic -c backend/alembic.ini upgrade head
 ```
 
-Приложение также идемпотентно применяет initial schema при старте; Alembic используется как основной migration workflow для дальнейших изменений.
+Alembic — единственный источник схемы. Приложение вызывает `upgrade head` при старте; Docker отдельно выполняет ту же идемпотентную миграцию перед Uvicorn.
 
 ### 3. Установите и запустите backend
 
@@ -102,7 +102,7 @@ uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
 docker compose up --build
 ```
 
-Откройте `http://localhost:8000`. Docker Compose использует локальную E5-модель и Z.AI для LLM. Перед запуском задайте `KA_ZAI_API_KEY` в окружении. SQLite, кэш модели и загруженные файлы сохраняются в volume `knowledge-data`.
+Откройте `http://localhost:8000`. Docker Compose использует локальную E5-модель и Z.AI для LLM. Перед запуском задайте `KA_ZAI_API_KEY` в окружении. PostgreSQL хранится в volume `postgres-data`; кэш модели и загруженные файлы — в `knowledge-data`.
 
 ## Переменные окружения
 
@@ -111,7 +111,8 @@ docker compose up --build
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
 | `KA_DATA_DIR` | `./data` | Загруженные файлы, модели и OCR-кэш |
-| `KA_DATABASE_URL` | `postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant` | PostgreSQL + pgvector |
+| `KA_DATABASE_URL` | обязательна, без default | Явный PostgreSQL + pgvector URL; localhost не подставляется молча |
+| `KA_TEST_DATABASE_URL` | обязательна для pytest | Отдельная тестовая БД; изолированные schemas создаются через Alembic |
 | `KA_POSTGRES_PASSWORD` | `ka` только для local dev | Пароль PostgreSQL в Docker Compose |
 | `KA_MAX_UPLOAD_MB` | `25` | Лимит одного файла |
 | `KA_MAX_FILES_PER_UPLOAD` | `10` | Лимит числа файлов за запрос |
@@ -133,7 +134,7 @@ docker compose up --build
 | `KA_OCR_DPI` | `150` | Разрешение рендеринга, 120–300 |
 | `KA_TESSERACT_BINARY` | автоопределение | Путь к исполняемому файлу Tesseract |
 
-После первого запуска не секретные настройки сохраняются в SQLite и редактируются в интерфейсе. Кнопка сброса использует значения из окружения/безопасные defaults.
+После первого запуска не секретные настройки сохраняются в PostgreSQL `app_settings.values_json JSONB` и редактируются в интерфейсе. Кнопка сброса использует значения из окружения/безопасные defaults.
 
 Для локальной E5 начальный порог cosine similarity установлен на `0.80`: на контрольных примерах релевантные русские и английские запросы получили `0.8791` и `0.8269`, а нерелевантный вопрос — около `0.75`. Порог настраивается в интерфейсе; после смены embedding-модели его следует откалибровать заново на своих вопросах.
 
@@ -145,7 +146,9 @@ docker compose up --build
 - `returns.pdf` — англоязычный PDF с двумя страницами;
 - `warranty.txt` — гарантийные условия;
 - `contradiction.md` — архивная политика с другим сроком;
-- `injection.md` — намеренная prompt injection внутри данных.
+- `injection.md` — намеренная prompt injection внутри данных;
+- `evaluation_fixture.md` — регламент тестового архива;
+- `evaluation_baseline.json` — 25 вручную проверенных RU/EN сценариев всех поддерживаемых категорий.
 
 Полезные вопросы:
 
@@ -162,10 +165,11 @@ docker compose up --build
 ```bash
 pip install -r backend/requirements-dev.txt
 cd backend
+export KA_TEST_DATABASE_URL='postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant_test'
 python -m pytest -q
 ```
 
-Тесты используют fake-провайдеры и не отправляют данные в сеть. Покрыты извлечение PDF/DOCX/TXT/Markdown, chunking, retrieval, идемпотентная индексация, версии, удаление, RAG, источники, уточнения, prompt injection, диагностика и API загрузки.
+Без явного `KA_TEST_DATABASE_URL` suite завершается с понятной ошибкой. Каждый test path получает отдельную PostgreSQL-схему; схема создаётся только Alembic. Тесты используют 384-мерные fake embeddings и fake LLM, платные вызовы не выполняются. Покрыты извлечение PDF/DOCX/TXT/Markdown, chunking, retrieval, идемпотентная индексация, версии, удаление, RAG, источники, уточнения, prompt injection, диагностика и API загрузки.
 
 Frontend проверяется командой:
 
@@ -187,12 +191,12 @@ npm run build
 - Разрешены только четыре типа документов; размер и количество ограничены. Имена файлов не используются как серверные пути.
 - Документы явно обозначаются в prompt как недоверенные данные. Ответ без валидной ссылки отбрасывается.
 - Удаление документа каскадно удаляет фрагменты и embeddings; выбор удалённого документа очищается из диалогов.
-- Секреты не сохраняются в SQLite, не возвращаются API и маскируются в ошибках.
+- Секреты не сохраняются в БД, не возвращаются API и маскируются в ошибках.
 - Встроенной аутентификации нет. Не публикуйте сервис в интернет как есть: поставьте reverse proxy с TLS и аутентификацией, ограничьте CORS и доступ к `data/`.
 
 ## Известные ограничения
 
-- Поиск просматривает векторы в памяти Python; для очень больших библиотек понадобится специализированный векторный индекс.
+- Поиск выполняет точный pgvector scan внутри PostgreSQL; для очень больших библиотек понадобится отдельно оценённый векторный индекс.
 - Первая загрузка локальной E5 требует доступа к Hugging Face и места на диске; скорость индексации зависит от CPU. При ошибке загрузки документ получает понятный статус «Ошибка» и его можно повторно обработать.
 - Локальный Tesseract OCR (`rus`, `eng`) запускается для пустых страниц и PDF с повреждённой картой символов. Для Windows нужен Tesseract 5 (стандартный установщик UB Mannheim определяется автоматически); Docker-образ уже содержит его. OCR медленнее обычного чтения и может содержать ошибки в сложной вёрстке. Результаты страниц кэшируются в `data/models/ocr-pages` по хешу PDF и параметрам OCR.
 - Номера страниц доступны для PDF, но не для DOCX/TXT/Markdown. Заголовки извлекаются из стилей DOCX и Markdown.
@@ -200,7 +204,7 @@ npm run build
 - Проверка ссылок подтверждает существование фрагмента, но не доказывает семантическую верность каждого утверждения. Важные ответы нужно сверять с цитатами.
 - Одно рабочее пространство, без ролей и изоляции пользователей. Одновременная переиндексация большого числа файлов ограничена двумя фоновыми задачами.
 
-## Дальнейшие улучшения после версии 0.2.0
+## Дальнейшие улучшения после версии 0.4.0
 
 1. Расширение evaluation-наборов и ручной разметки на реальных пользовательских документах.
 2. После расширенного baseline — гибридный vector + full-text retrieval и reranking (F-12).
@@ -236,7 +240,7 @@ evaluation_datasets, evaluation_cases, evaluation_runs, evaluation_results
 
 Evaluation использует `RagService.ask_evaluation` и скрытые `is_evaluation` conversations. Отдельной retrieval/generation логики для тестов нет. В обычном списке диалогов evaluation не отображается.
 
-API начинается с `/api/diagnostics/requests` и `/api/evaluation/...`. Подробности и структуру таблиц см. в `backend/app/migrations.py`, `backend/app/evaluation.py`, `backend/app/evaluation_metrics.py` и `backend/app/api/evaluation.py`.
+API начинается с `/api/diagnostics/requests` и `/api/evaluation/...`. SQL сосредоточен в `*/repository.py`: `documents`, `conversations`, `retrieval`, `diagnostics`, `evaluation`, `settings`. Services управляют сценариями, routes — HTTP; OCR, embeddings и LLM выполняются вне DB-транзакций.
 
 Все автоматические тесты evaluation используют fake LLM/embeddings и не требуют платных вызовов. Эталонный `examples/evaluation_fixture.md` создан вручную для baseline; юридические эталонные ответы автоматически не генерируются.
 
@@ -275,43 +279,45 @@ Review coverage = 1/3 на момент экспорта
 
 Эти наблюдения являются отправной точкой для следующего согласованного этапа, а не основанием автоматически менять threshold или prompt.
 
-## PostgreSQL migration (0.3.0)
+## PostgreSQL-only и миграции (0.4.0)
 
-Backend разделён на доменные модули: `documents`, `conversations`, `retrieval`, `rag`, `diagnostics`, `evaluation`, `providers`, `settings`, `core`. SQLAlchemy Core и Alembic находятся в infrastructure/core, HTTP API не изменился.
-
-PostgreSQL 16 + pgvector поднимается через `docker compose up -d db`. Основная БД задаётся `KA_DATABASE_URL`. Исходный SQLite не удаляется.
-
-Миграция существующих данных:
-
-```bash
-PYTHONPATH=backend python backend/scripts/migrate_sqlite_to_postgres.py \
-  data/knowledge_assistant.db \
-  postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant_v2
-```
-
-Скрипт копирует documents/chunks/conversations/messages/diagnostics/evaluation и материализует `chunks.embedding_vector`. Повторный запуск использует `ON CONFLICT DO NOTHING`; источник только читается.
-
-Проверка suite на PostgreSQL:
-
-```bash
-KA_TEST_DATABASE_URL=postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant \
-  python -m pytest backend/tests -q
-```
-
-Без `KA_TEST_DATABASE_URL` unit/integration suite продолжает использовать изолированные SQLite БД. Новые тестовые PostgreSQL schemas создаются отдельно для каждого test path.
-
-### Baseline PostgreSQL + pgvector
+Runtime и тесты используют только PostgreSQL. Alembic revisions:
 
 ```text
-SQLite baseline:    3917c441-9051-4333-b196-787b326fb2dc
-PostgreSQL repeat:  01f32609-8e8f-4319-8d37-e37e9c0ffff5
-Comparison export:  data/postgres-baseline-comparison.json
-Regressions:        []
+0001 — начальная схема
+0002 — JSONB, BOOLEAN, TIMESTAMPTZ UTC, vector(384)
+0003 — удаление legacy embedding BYTEA, NOT NULL vector и CHECK(dimensions=384)
 ```
 
-Обе версии: Answer Rate 100%, Document/Source/Citation Hit 100%, Correct Abstention 0%, False Answer 100%, provider errors 0%. Известная no_answer проблема сохранена и не исправлялась вместе с инфраструктурной миграцией.
+`backend/alembic/initial_schema.sql` читается только миграцией `0001`; отдельного runtime DDL нет. Repositories не держат транзакцию во время OCR, embeddings или LLM-запросов. Замена chunks и активация версии выполняются в короткой явной транзакции.
 
-Latency p50: 2759 ms (SQLite run) → 2154 ms (PostgreSQL run); p95: 2784 → 13484 ms, на втором запуске был cold start/внешняя генерация. Небольшой fixture не является нагрузочным тестом. HNSW, hybrid retrieval и reranking не включались.
+Перед обновлением заполненной БД:
+
+```bash
+git bundle create backups/knowledge-assistant-pre-v040.bundle --all
+pg_dump --format=custom --file=backups/pre-v040.pgdump 'postgresql://USER@HOST/DB'
+pg_restore --list backups/pre-v040.pgdump
+KA_DATABASE_URL='postgresql+psycopg://USER@HOST/COPY_DB' alembic -c backend/alembic.ini upgrade head
+```
+
+Для `pg_dump` используется обычный PostgreSQL URI без SQLAlchemy-префикса `+psycopg`. После сверки копии и backup применяется миграция рабочей БД. Rollback при ошибке миграции транзакционный. После `0003` удалённые BLOB нельзя восстановить downgrade: откат выполняется восстановлением pre-0003 backup в отдельную БД и повторной сверкой. Старый `data/knowledge_assistant.db`, если он есть, остаётся нетронутым внешним архивом и не используется приложением.
+
+### Baseline 0.4.0
+
+Исходный run `3917c441-9051-4333-b196-787b326fb2dc` сравнен с replay `7bf16d1a-f729-44ee-94a9-d1056691a3d0` на мигрированной заполненной копии. Retrieval выполнен настоящей локальной E5, generation воспроизводила сохранённые historical raw answers, поэтому платных LLM-вызовов не было.
+
+```text
+Cases:                 3/3
+Answer/status changes: 0
+Answer text changes:   0
+Source regressions:    0
+Comparison regressions: []
+Export:                backups/post-v040-baseline-replay.json (не входит в Git)
+```
+
+Document/Source/Citation Hit остались 100% для двух размеченных cases. Для no_answer сохранено прежнее ошибочное `answered`: Correct Abstention = 0%, False Answer = 100%. Это известный abstention bug, намеренно не исправленный в инфраструктурном этапе.
+
+Каталог `examples/evaluation_baseline.json` расширен до 25 сценариев: direct, paraphrase, exact reference, multi-chunk, no-answer, conflict, version, injection, RU/EN. Автоматические API integration tests используют только собственные fixture-документы и deterministic fake providers.
 
 ## Версионируемый реестр промтов
 

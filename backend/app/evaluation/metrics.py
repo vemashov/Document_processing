@@ -4,6 +4,7 @@ import json
 import math
 from statistics import mean
 from typing import Any
+from ..shared.utils import parse_json_value
 
 
 def percentile(values: list[float], percent: float) -> float | None:
@@ -22,7 +23,7 @@ def case_metrics(case: Any, candidates: list[dict], sources: list[dict]) -> dict
         value = case[key]
         if isinstance(value, str):
             try:
-                return json.loads(value)
+                return parse_json_value(value, [])
             except json.JSONDecodeError:
                 return []
         return value or []

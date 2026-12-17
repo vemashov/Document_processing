@@ -1,66 +1,59 @@
-# Текущая система перед v0.4.0
+# Текущая система после v0.4.0
 
-Дата фиксации: спецификация составляется по HEAD `1e066a32380b663dd0722d16200cb2b8853b185d`.
+Дата обновления: 2026-12-16. Спецификация начиналась от HEAD `1e066a32380b663dd0722d16200cb2b8853b185d`; реализация на момент обновления ещё не запушена.
 
 ## Runtime
 
-- FastAPI + React/TypeScript/Vite.
+- FastAPI 0.4.0 + React/TypeScript/Vite.
 - Z.AI `glm-5.3-flash`, локальная E5 `intfloat/multilingual-e5-small`, Tesseract OCR.
-- RAG: optional rewrite → E5 query → retrieval → dedup/top_k/context → Z.AI answer → citation validation.
-- Diagnostics и Evaluation Harness используют production RAG.
+- RAG без изменений: optional rewrite → E5 query → exact pgvector cosine → threshold/dedup/top_k/context → answer → citation validation.
+- Diagnostics и Evaluation Harness используют production `RagService`.
 - Prompt Registry: `prompts/rag_answer.json`, `prompts/rag_rewrite.json`, version 1 + SHA-256 в config snapshot.
 - HTTP API: documents, conversations, diagnostics, evaluation, settings; chat использует NDJSON.
 
-## Модули
+## Модули и repositories
 
-`core`, `documents`, `conversations`, `retrieval`, `rag`, `diagnostics`, `evaluation`, `providers`, `settings`, `shared`.
+`main.py` собирает routers, services и repositories. SQL находится только в следующих persistence modules:
 
-`main.py` собирает routers/services. Модульные границы есть физически, но SQL ещё находится в routes/services, полноценные domain repositories не выделены.
+- `documents/repository.py` — documents, chunks, versions, атомарная индексация;
+- `conversations/repository.py` — conversations, messages, feedback;
+- `retrieval/repository.py` — ready/signature filter и pgvector search;
+- `diagnostics/repository.py` — request logs, audits, candidates;
+- `evaluation/repository.py` — datasets, cases, runs, results, review;
+- `settings/repository.py` — JSONB settings и legacy settings migration.
+
+Routes не содержат SQL. Services управляют сценариями. OCR, embeddings и LLM вызываются до/вне DB transaction; chunk replacement и version activation атомарны.
 
 ## Persistence
 
-Есть два runtime-пути:
+Только PostgreSQL + pgvector. `KA_DATABASE_URL` обязателен; pytest требует явный `KA_TEST_DATABASE_URL`. Silent localhost и SQLite fallback отсутствуют.
 
-1. SQLite legacy через `core/database.py` и `core/migrations.py`.
-2. PostgreSQL через SQLAlchemy adapter `core/postgres.py`.
+Alembic — единственный источник схемы:
 
-Выбор происходит по `KA_TEST_DATABASE_URL`, переданному URL или `KA_DATABASE_URL`. Production default сейчас содержит localhost URL, что требуется удалить в v0.4.0.
+1. `0001` читает `backend/alembic/initial_schema.sql`;
+2. `0002` атомарно преобразует старые TEXT/INTEGER timestamps в JSONB/BOOLEAN/TIMESTAMPTZ UTC и проверяет vector dimensions;
+3. `0003` удаляет legacy `chunks.embedding BYTEA`, требует `embedding_vector NOT NULL` и `dimensions=384`.
 
-PostgreSQL schema одновременно создаётся:
+Все application timestamps хранятся как TIMESTAMPTZ; на границе старого API они сериализуются в ISO UTC. JSONB возвращается как Python list/dict, BOOLEAN — как bool. Embeddings — только `vector(384)`.
 
-- runtime initialization через `core/postgres_schema.sql`;
-- Alembic `0001_initial`.
+Тестовые schemas имеют собственную `alembic_version` и создаются через тот же migration runner. Runtime `postgres_schema.sql`, SQLite adapter/migrations и SQLite→PostgreSQL script удалены. Старый SQLite-файл остаётся внешним архивом и не открывается приложением.
 
-Это параллельные источники схемы; v0.4.0 должен оставить только Alembic.
+## Данные и сверка
 
-## Текущие PostgreSQL-типы
+Pre-migration backup восстановлен и сверен: 3 documents, 996 chunks, 4 conversations, 14 messages, 0 feedback, 7 request_logs, 3 retrieval_audits, 60 retrieval_candidates, 1 dataset, 3 cases, 1 baseline run, 3 results, 1 settings row.
 
-- JSON-подобные данные: TEXT.
-- Boolean-подобные значения: INTEGER 0/1.
-- Timestamps: ISO TEXT.
-- Chunks: legacy `embedding BYTEA` + `embedding_vector vector` без dimension constraint.
-- pgvector retrieval: exact `<=>`, без HNSW.
-- SQLite retrieval: NumPy по BLOB vectors.
-
-## Основные таблицы
-
-`documents`, `chunks`, `conversations`, `messages`, `feedback`, `request_logs`, `retrieval_audits`, `retrieval_candidates`, `evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, `evaluation_results`, `app_settings`.
-
-## Данные, перенесённые ранее
-
-3 documents, 996 chunks, 4 conversations, 14 messages, 7 request_logs, 3 retrieval_audits, 60 retrieval_candidates, 1 dataset, 3 cases, 1 старый baseline run, 3 results. Исходный `data/knowledge_assistant.db` остаётся архивом.
+Все 13 таблиц сравнены post-migration по primary keys и содержимому. 996/996 pgvector values точно совпали с legacy float32 BLOB. Рабочая `knowledge_assistant_v2` обновлена до `0003`; documents/chunks сохранены.
 
 ## Тесты и baseline
 
-Последний подтверждённый результат: 50/50 на SQLite и 50/50 на PostgreSQL + pgvector, frontend build и Alembic upgrade проходят.
+- 64 backend tests на PostgreSQL, включая migration rollback, wrong vector rejection, reindex rollback, production REST/NDJSON, error/cancel/retry, restart persistence.
+- 25-case fixture catalog: direct, paraphrase, exact_reference, multi_chunk, no_answer, conflict, version, injection, russian, english.
+- Baseline replay `7bf16d1a-f729-44ee-94a9-d1056691a3d0`: 3/3 statuses/answers/source metrics без regressions, платные LLM не вызывались.
+- Известный abstention bug сохранён: no_answer получает `answered`, если модель пишет об отсутствии данных с citations.
 
-Baseline fixture содержит 3 cases. Известная проблема: no_answer получил `answered` из-за содержательного текста с citations; Correct Abstention = 0, False Answer = 100%. Исправление запрещено в этом этапе.
+## Оставшиеся ограничения
 
-## Известный архитектурный долг
-
-- Dual DB adapter и SQL compatibility conversion.
-- Runtime DDL параллельно Alembic.
-- Не все SQL-запросы вынесены в repositories.
-- Нет 20+ evaluation scenarios и GitHub Actions.
-- Evaluation/diagnostics без auth; это локальное однопользовательское приложение, auth не входит в v0.4.0.
-- Postgres JSONB/BOOLEAN/TIMESTAMPTZ и vector(384) ещё не применены.
+- Exact pgvector scan без HNSW/hybrid/reranking; параметры RAG не оптимизировались.
+- Одно рабочее пространство без auth; diagnostics/evaluation доступны тому же локальному пользователю.
+- Фоновые tasks остаются in-process; auth и отдельные workers не входят в этап.
+- Валидная citation подтверждает существование источника, не семантическую верность.

@@ -19,7 +19,7 @@ class FakeGateway:
         self.settings = settings
 
     async def embed(self, texts, **kwargs):
-        return [[1.0, 0.0] for _ in texts]
+        return [[1.0, 0.0] + [0.0] * 382 for _ in texts]
 
     async def generate(self, messages, max_tokens=None):
         type(self).generation_calls += 1
@@ -91,18 +91,11 @@ async def test_contradictory_sources_can_both_be_cited(database, insert_indexed_
     first = insert_indexed_document("Срок возврата — 30 дней.", [1.0, 0.0], name="one.md")
     now = utc_now()
     database.execute(
-        "INSERT INTO documents(id, family_id, name, format, size, sha256, version, status, active, extracted_text, embedding_signature, chunk_count, created_at, updated_at) VALUES(?, ?, 'two.md', 'md', 10, 'two', 1, 'ready', 1, '14', ?, 1, ?, ?)",
+        "INSERT INTO documents(id, family_id, name, format, size, sha256, version, status, active, extracted_text, embedding_signature, chunk_count, created_at, updated_at) VALUES(?, ?, 'two.md', 'md', 10, 'two', 1, 'ready', TRUE, '14', ?, 1, ?, ?)",
         (new_id(), new_id(), f"{settings['embedding_provider']}:{settings['embedding_model']}", now, now),
     )
     second_row = database.fetch_one("SELECT id FROM documents WHERE name = 'two.md'")
-    from app.shared.utils import serialize_embedding
-    if database.is_postgres:
-        database.execute("INSERT INTO chunks(id, document_id, position, text, start_char, end_char, embedding, dimensions, embedding_vector) VALUES(?, ?, 0, 'Срок возврата — 14 дней.', 0, 26, ?, 2, CAST(? AS vector))", (new_id(), second_row["id"], serialize_embedding([0.99, 0.01]), "[0.99,0.01]"))
-    else:
-        database.execute(
-            "INSERT INTO chunks(id, document_id, position, text, start_char, end_char, embedding, dimensions) VALUES(?, ?, 0, 'Срок возврата — 14 дней.', 0, 26, ?, 2)",
-            (new_id(), second_row["id"], serialize_embedding([0.99, 0.01])),
-        )
+    database.execute("INSERT INTO chunks(id, document_id, position, text, start_char, end_char, dimensions, embedding_vector) VALUES(?, ?, 0, 'Срок возврата — 14 дней.', 0, 26, 384, CAST(? AS vector))", (new_id(), second_row["id"], "[" + ",".join(str(v) for v in ([0.99, 0.01] + [0.0] * 382)) + "]"))
     fake_gateway.answer = "Документы противоречат: 30 дней [1], но 14 дней [2]."
     message = await RagService(database).ask(conversation, "Какой срок?", None)
     assert "противореч" in message["content"]
@@ -132,8 +125,8 @@ async def test_diagnostics_and_feedback_identifiers(database, insert_indexed_doc
     assert log["used_chunks"] == 1
     assert log["prompt_tokens"] == 100
     database.execute(
-        "INSERT INTO feedback(message_id, rating, reasons, question, source_ids, created_at, updated_at) VALUES(?, 'down', '[\"wrong_source\"]', 'Какой срок?', ?, ?, ?)",
+        "INSERT INTO feedback(message_id, rating, reasons, question, source_ids, created_at, updated_at) VALUES(?, 'down', '[\"wrong_source\"]'::jsonb, 'Какой срок?', CAST(? AS jsonb), ?, ?)",
         (message["id"], json.dumps([message["sources"][0]["chunk_id"]]), utc_now(), utc_now()),
     )
     feedback = database.fetch_one("SELECT * FROM feedback WHERE message_id = ?", (message["id"],))
-    assert json.loads(feedback["source_ids"]) == [message["sources"][0]["chunk_id"]]
+    assert feedback["source_ids"] == [message["sources"][0]["chunk_id"]]

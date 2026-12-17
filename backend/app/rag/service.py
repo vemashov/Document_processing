@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import json
 import logging
 import re
 import time
 from typing import Any
 
 from ..core.database import Database
+from ..diagnostics.repository import DiagnosticsRepository
 from ..providers.gateway import ModelGateway, ProviderError, safe_error
 from ..providers.prompt_registry import PromptRegistry
 from ..retrieval.service import Retriever, RetrievedChunk, SearchAudit
+from ..conversations.repository import ConversationsRepository
+from ..documents.repository import DocumentsRepository
+from ..settings.repository import SettingsRepository
 from ..shared.utils import message_dict, new_id, parse_json_list, utc_now
 
 
@@ -22,6 +25,10 @@ SYSTEM_PROMPT = PromptRegistry().get("rag.answer").template
 class RagService:
     def __init__(self, database: Database):
         self.database = database
+        self.conversations = ConversationsRepository(database)
+        self.diagnostics = DiagnosticsRepository(database)
+        self.documents = DocumentsRepository(database)
+        self.settings = SettingsRepository(database)
         self.retriever = Retriever(database)
         self.answer_prompt = PromptRegistry().get("rag.answer")
         self.rewrite_prompt = PromptRegistry().get("rag.rewrite")
@@ -89,24 +96,19 @@ class RagService:
         return cleaned, used
 
     def _insert_message(self, conversation_id: str, role: str, content: str, *, status: str = "done", sources: list | None = None, error: str | None = None, standalone_question: str | None = None) -> dict[str, Any]:
-        message_id, now = new_id(), utc_now()
-        self.database.execute("INSERT INTO messages(id, conversation_id, role, content, sources, status, error, standalone_question, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)", (message_id, conversation_id, role, content, json.dumps(sources or [], ensure_ascii=False), status, error, standalone_question, now))
-        self.database.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conversation_id))
-        return message_dict(self.database.fetch_one("SELECT * FROM messages WHERE id = ?", (message_id,)))
+        message_id = new_id()
+        row = self.conversations.add_message(
+            message_id, conversation_id, role, content, status=status,
+            sources=sources or [], error=error, standalone_question=standalone_question,
+        )
+        return message_dict(row)
 
     def _snapshot(self, settings: dict[str, Any], selected_ids: list[str]) -> dict[str, Any]:
-        documents = []
-        if selected_ids:
-            placeholders = ",".join("?" for _ in selected_ids)
-            rows = self.database.fetch_all(f"SELECT id, name, version, chunk_size, chunk_overlap, embedding_signature FROM documents WHERE id IN ({placeholders})", tuple(selected_ids))
-            documents = [dict(row) for row in rows]
-        else:
-            rows = self.database.fetch_all("SELECT id, name, version, chunk_size, chunk_overlap, embedding_signature FROM documents WHERE active = 1 AND status = 'ready'")
-            documents = [dict(row) for row in rows]
+        documents = self.documents.snapshot(selected_ids)
         public_settings = {key: value for key, value in settings.items() if "key" not in key.lower() and key not in {"llm_base_url", "embedding_base_url"}}
         public_settings["llm_base_url"] = settings["llm_base_url"]
         public_settings["embedding_base_url"] = settings["embedding_base_url"]
-        return {"settings": public_settings, "selected_document_ids": selected_ids, "documents": documents, "embedding_signature": f"{settings['embedding_provider']}:{settings['embedding_model']}", "system_prompt_sha256": self.answer_prompt.hash, "prompt_name": self.answer_prompt.id, "prompt_version": self.answer_prompt.version, "app_version": "0.3.0", "commit": None}
+        return {"settings": public_settings, "selected_document_ids": selected_ids, "documents": documents, "embedding_signature": f"{settings['embedding_provider']}:{settings['embedding_model']}", "system_prompt_sha256": self.answer_prompt.hash, "prompt_name": self.answer_prompt.id, "prompt_version": self.answer_prompt.version, "app_version": "0.4.0", "commit": None}
 
     def _record(self, *, request_id: str, conversation_id: str, message: dict, started_at: str, clock: float, settings: dict, status: str, error: str | None, usage: Any, search: SearchAudit, diag: dict) -> None:
         finished = utc_now()
@@ -119,32 +121,58 @@ class RagService:
         outcome = "answered" if status == "done" else status
         rewrite_warning = bool(diag["rewrite"]["warnings"])
         citation_warning = bool(removed or diag.get("citation_rejected"))
-        self.database.execute("INSERT INTO request_logs(id, conversation_id, message_id, started_at, finished_at, retrieval_ms, generation_ms, found_chunks, used_chunks, llm_model, embedding_model, prompt_tokens, completion_tokens, cost, status, error, source_type, question_preview, total_ms, rewrite_warning, citation_warning) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (request_id, conversation_id, message["id"], started_at, finished, diag["retrieval_ms"], diag["generation_ms"], search.found, len(sources), settings["llm_model"], settings["embedding_model"], getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None), getattr(usage, "cost", None), status, safe_error(error)[:1000] if error else None, diag["source_type"], diag["question"][:300], total_ms, int(rewrite_warning), int(citation_warning)))
-        self.database.execute("INSERT INTO retrieval_audits(request_id, source_type, original_question, history_json, standalone_query, rewrite_ms, rewrite_model, rewrite_error, rewrite_fallback, rewrite_warnings, config_snapshot, found_candidates, threshold_candidates, dedup_candidates, top_k_candidates, context_candidates, context_chars, context_excluded, raw_answer, final_answer, raw_citations, valid_citations, removed_citations, citation_corrections, citation_rejected, outcome_status, insufficient_reason, error_stage, error_type, error_message, retryable, llm_called) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (request_id, diag["source_type"], diag["question"], json.dumps(diag["history"], ensure_ascii=False), diag.get("standalone"), diag["rewrite"]["ms"], settings["llm_model"], diag["rewrite"]["error"], int(diag["rewrite"]["fallback"]), json.dumps(diag["rewrite"]["warnings"], ensure_ascii=False), json.dumps(diag["snapshot"], ensure_ascii=False), search.found, search.threshold, search.dedup, len(diag.get("chunks", [])), len(diag.get("chunks", [])), sum(len(c.text) for c in diag.get("chunks", [])), json.dumps(search.context_excluded), raw_answer, message["content"], json.dumps(raw_citations), json.dumps(valid_citations), json.dumps(removed), len(removed), int(diag.get("citation_rejected", False)), outcome, diag.get("insufficient_reason"), diag.get("error_stage"), diag.get("error_type"), safe_error(error) if error else None, int(status == "error") if error else None, int(diag.get("llm_called", False))))
+        self.diagnostics.record_log({
+            "request_id": request_id, "conversation_id": conversation_id, "message_id": message["id"],
+            "started_at": started_at, "finished_at": finished, "retrieval_ms": diag["retrieval_ms"],
+            "generation_ms": diag["generation_ms"], "found_chunks": search.found, "used_chunks": len(sources),
+            "llm_model": settings["llm_model"], "embedding_model": settings["embedding_model"],
+            "prompt_tokens": getattr(usage, "prompt_tokens", None),
+            "completion_tokens": getattr(usage, "completion_tokens", None), "cost": getattr(usage, "cost", None),
+            "status": status, "error": safe_error(error)[:1000] if error else None,
+            "source_type": diag["source_type"], "question_preview": diag["question"][:300],
+            "total_ms": total_ms, "rewrite_warning": rewrite_warning, "citation_warning": citation_warning,
+        })
+        self.diagnostics.record_audit({
+            "request_id": request_id, "source_type": diag["source_type"], "original_question": diag["question"],
+            "history": diag["history"], "standalone_query": diag.get("standalone"),
+            "rewrite_ms": diag["rewrite"]["ms"], "rewrite_model": settings["llm_model"],
+            "rewrite_error": diag["rewrite"]["error"], "rewrite_fallback": diag["rewrite"]["fallback"],
+            "rewrite_warnings": diag["rewrite"]["warnings"], "config_snapshot": diag["snapshot"],
+            "found_candidates": search.found, "threshold_candidates": search.threshold, "dedup_candidates": search.dedup,
+            "top_k_candidates": len(diag.get("chunks", [])), "context_candidates": len(diag.get("chunks", [])),
+            "context_chars": sum(len(c.text) for c in diag.get("chunks", [])),
+            "context_excluded": search.context_excluded, "raw_answer": raw_answer, "final_answer": message["content"],
+            "raw_citations": raw_citations, "valid_citations": valid_citations, "removed_citations": removed,
+            "citation_corrections": len(removed), "citation_rejected": diag.get("citation_rejected", False),
+            "outcome_status": outcome, "insufficient_reason": diag.get("insufficient_reason"),
+            "error_stage": diag.get("error_stage"), "error_type": diag.get("error_type"),
+            "error_message": safe_error(error) if error else None,
+            "retryable": status == "error" if error else None, "llm_called": diag.get("llm_called", False),
+        })
         cited_ids = {source["chunk_id"] for source in sources}
         for candidate in search.candidates:
             candidate.cited = candidate.chunk_id in cited_ids
-            self.database.execute("INSERT INTO retrieval_candidates(id, audit_id, chunk_id, document_id, document_name, document_version, page, heading, raw_score, original_rank, preview, embedding_signature, found_vector, passed_threshold, passed_dedup, in_top_k, in_context, cited, rejection_reason) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (new_id(), request_id, candidate.chunk_id, candidate.document_id, candidate.document_name, candidate.document_version, candidate.page, candidate.heading, candidate.raw_score, candidate.original_rank, candidate.preview, candidate.embedding_signature, int(candidate.found_vector), int(candidate.passed_threshold), int(candidate.passed_dedup), int(candidate.in_top_k), int(candidate.in_context), int(candidate.cited), candidate.rejection_reason))
+        self.diagnostics.record_candidates(request_id, search.candidates)
 
     async def ask(self, conversation_id: str, question: str, document_ids: list[str] | None) -> dict[str, Any]:
         return await self.ask_with_progress(conversation_id, question, document_ids)
 
     async def ask_evaluation(self, question: str, document_ids: list[str] | None, settings_override: dict | None = None) -> dict[str, Any]:
-        conversation_id, now = new_id(), utc_now()
-        self.database.execute("INSERT INTO conversations(id, title, document_ids, created_at, updated_at, is_evaluation) VALUES(?, 'Evaluation', '[]', ?, ?, 1)", (conversation_id, now, now))
+        conversation_id = new_id()
+        self.conversations.create(conversation_id, "Evaluation", [], is_evaluation=True)
         return await self.ask_with_progress(conversation_id, question, document_ids, source_type="evaluation", settings_override=settings_override)
 
     async def ask_with_progress(self, conversation_id: str, question: str, document_ids: list[str] | None, progress: Any = None, source_type: str = "chat", settings_override: dict | None = None) -> dict[str, Any]:
-        conversation = self.database.fetch_one("SELECT * FROM conversations WHERE id = ?", (conversation_id,))
+        conversation = self.conversations.get(conversation_id)
         if conversation is None:
             raise KeyError("Диалог не найден")
-        settings = settings_override or self.database.get_settings()
-        history_rows = self.database.fetch_all("SELECT role, content FROM messages WHERE conversation_id = ? AND status != 'error' ORDER BY created_at DESC LIMIT ?", (conversation_id, int(settings["history_messages"])))
+        settings = settings_override or self.settings.get()
+        history_rows = self.conversations.history(conversation_id, int(settings["history_messages"]))
         history = [dict(row) for row in reversed(history_rows)]
         selected_ids = document_ids if document_ids is not None else parse_json_list(conversation["document_ids"])
         self._insert_message(conversation_id, "user", question)
         if conversation["title"] == "Новый диалог":
-            self.database.execute("UPDATE conversations SET title = ? WHERE id = ?", (question[:80], conversation_id))
+            self.conversations.rename(conversation_id, question[:80])
         request_id, started_at, clock = new_id(), utc_now(), time.perf_counter()
         gateway = ModelGateway(settings)
         search = SearchAudit()

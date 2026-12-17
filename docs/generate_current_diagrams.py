@@ -34,23 +34,23 @@ def architecture():
     b.append('<text x="55" y="125" class="head">Пользовательский интерфейс</text>')
     for i,(title,lines) in enumerate([("Документы",["upload, версии, OCR status"]),("Чат",["история, фильтр docs, sources"]),("Диагностика",["request_id, candidates, citations"]),("Оценка",["datasets, runs, review, compare"]),("Настройки",["модели и RAG-параметры"])]):
         b.append(box(55+i*295,145,270,90,title,lines,"ui"))
-    b.append(box(55,285,1480,90,"FastAPI REST + NDJSON",["documents / conversations / diagnostics/requests / evaluation / settings", "Сервер держит API-ключи; браузер получает только публичные данные"],"backend"))
+    b.append(box(55,285,1480,90,"FastAPI REST + NDJSON",["routes → services → 6 domain repositories → PostgreSQL", "Сервер держит API-ключи; браузер получает только публичные данные"],"backend"))
     services=[("DocumentService",["2 indexing workers, versioning"]),("Extraction + Chunking",["PDF/DOCX/TXT/MD → chunks"]),("RagService + Retriever",["rewrite → vector → context → answer"]),("EvaluationService",["1 sequential worker, cancel/retry"]),("Audit + Metrics",["snapshot, candidates, hit/abstention"])]
     for i,(title,lines) in enumerate(services): b.append(box(55+i*295,430,270,105,title,lines,"backend"))
-    b.append(box(55,610,455,145,"Локальные модели",["E5-small: passage/query → 384 float32","Tesseract: rus+eng для проблемных PDF","NumPy: cosine similarity по SQLite vectors"],"local"))
-    b.append(box(575,610,455,145,"SQLite и файловое хранилище",["documents/chunks/messages/request_logs","retrieval_audits/candidates + evaluation tables","uploads, model cache, OCR cache, logs"],"store"))
+    b.append(box(55,610,455,145,"Локальные модели",["E5-small: passage/query → 384 float32","Tesseract: rus+eng для проблемных PDF","Cosine distance выполняется в pgvector"],"local"))
+    b.append(box(575,610,455,145,"PostgreSQL/pgvector и файлы",["JSONB / BOOLEAN / TIMESTAMPTZ","chunks.embedding_vector vector(384)","uploads, model cache, OCR cache, logs"],"store"))
     b.append(box(1095,610,440,145,"Внешний провайдер Z.AI",["glm-5.3-flash","rewrite: история + вопрос","answer: prompt + отобранные chunks"],"external"))
     b.append(box(55,825,1480,130,"Наблюдаемость и воспроизводимость",["Каждый chat/evaluation запрос связан request_id с audit, candidates, raw/final answer и config snapshot.","Evaluation вызывает production RagService, использует скрытые conversations и сохраняет исторические результаты.","После restart незавершённые runs → interrupted; документы, индекс, настройки и история сохраняются."],"store"))
     for x in [190,485,780,1075,1370]: b.append(edge(x,235,x,283))
     for x in [190,485,780,1075,1370]: b.append(edge(x,375,x,428))
     b += [edge(190,535,190,608),edge(485,535,700,608),edge(780,535,1320,608,True),edge(1075,535,850,608),edge(1370,535,1400,608,True)]
-    render("current-architecture","Knowledge Assistant 0.2.0 — текущая архитектура","Локальный backend и индекс; внешним является только LLM-провайдер.","".join(b))
+    render("current-architecture","Knowledge Assistant 0.4.0 — архитектура","PostgreSQL-only; локальные E5/OCR; внешним является LLM-провайдер.","".join(b))
 
 
 def data_flow():
     b=[]
     b.append('<text x="55" y="125" class="head">A. Индексация — документы не покидают машину</text>')
-    steps=[("Файл",["PDF/DOCX/TXT/MD"],"ui"),("Extraction",["текст + страницы/заголовки"],"backend"),("OCR fallback",["только пустой/битый text layer"],"local"),("Chunks",["1200 chars, overlap 180"],"backend"),("E5 passage",["384 float32, local"],"local"),("SQLite",["text + BLOB + metadata"],"store")]
+    steps=[("Файл",["PDF/DOCX/TXT/MD"],"ui"),("Extraction",["текст + страницы/заголовки"],"backend"),("OCR fallback",["только пустой/битый text layer"],"local"),("Chunks",["1200 chars, overlap 180"],"backend"),("E5 passage",["384 float32, local"],"local"),("PostgreSQL",["text + vector(384) + JSONB"],"store")]
     for i,(title,lines,kind) in enumerate(steps):
         x=55+(i%3)*245; y=150+(i//3)*150
         b.append(box(x,y,220,95,title,lines,kind))
@@ -88,7 +88,7 @@ def process_flow():
     b += [edge(1000,460,415,518),edge(1000,460,800,518),edge(1000,460,1185,518)]
     b.append('<text x="55" y="700" class="head">3. Жизненный цикл данных</text>')
     b.append(box(55,725,455,120,"Версии и удаление",["Только active + ready участвуют в новых ответах.","Delete → каскадное удаление chunks/embeddings.","Старые сообщения остаются историческими записями."],"store"))
-    b.append(box(575,725,455,120,"Persistence",["SQLite + uploads + model/OCR caches.","Настройки UI перекрывают defaults.","Evaluation результат не изменяется с новой конфигурацией."],"store"))
+    b.append(box(575,725,455,120,"Persistence",["PostgreSQL + uploads + model/OCR caches.","Настройки UI хранятся в JSONB.","Evaluation результат не изменяется с новой конфигурацией."],"store"))
     b.append(box(1095,725,440,120,"Baseline и изменения",["Текущий baseline сохранён до оптимизации.","Сравнение не сводится к одному баллу.","Новые threshold/reranking только отдельным этапом."],"local"))
     b.append(box(55,890,1480,100,"Текущий baseline",["3 fixture cases: Document/Source/Citation Hit = 100%; Answer Rate = 100%; Correct Abstention = 0%; False Answer = 100%.","Это маленький baseline для проверки harness, не доказательство качества на юридической базе."],"risk"))
     render("application-process","Процесс работы приложения","Upload, обычный чат, evaluation и жизненный цикл исторических данных.","".join(b))

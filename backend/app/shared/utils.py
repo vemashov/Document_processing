@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
-import numpy as np
 
 
 def utc_now() -> str:
@@ -27,7 +24,7 @@ def safe_filename(name: str) -> str:
     return name[:240] or "document"
 
 
-def document_dict(row: sqlite3.Row) -> dict[str, Any]:
+def document_dict(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "family_id": row["family_id"],
@@ -46,23 +43,23 @@ def document_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def conversation_dict(row: sqlite3.Row) -> dict[str, Any]:
+def conversation_dict(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "title": row["title"],
-        "document_ids": json.loads(row["document_ids"]),
+        "document_ids": parse_json_list(row["document_ids"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
 
 
-def message_dict(row: sqlite3.Row) -> dict[str, Any]:
+def message_dict(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "conversation_id": row["conversation_id"],
         "role": row["role"],
         "content": row["content"],
-        "sources": json.loads(row["sources"]),
+        "sources": parse_json_list(row["sources"]),
         "status": row["status"],
         "error": row["error"],
         "standalone_question": row["standalone_question"],
@@ -70,17 +67,17 @@ def message_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def serialize_embedding(vector: list[float]) -> bytes:
-    return np.asarray(vector, dtype=np.float32).tobytes()
-
-
-def deserialize_embedding(value: bytes) -> np.ndarray:
-    return np.frombuffer(value, dtype=np.float32)
-
-
-def parse_json_list(value: str) -> list[Any]:
+def parse_json_value(value, default):
+    if value is None:
+        return default
+    if isinstance(value, (dict, list)):
+        return value
     try:
-        parsed = json.loads(value)
-        return parsed if isinstance(parsed, list) else []
+        return json.loads(value)
     except (TypeError, json.JSONDecodeError):
-        return []
+        return default
+
+
+def parse_json_list(value) -> list[Any]:
+    parsed = parse_json_value(value, [])
+    return parsed if isinstance(parsed, list) else []

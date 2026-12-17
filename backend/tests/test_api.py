@@ -58,8 +58,8 @@ def test_settings_survive_database_restart(app_config):
     app.state.document_service.shutdown()
     app.state.database.execute("UPDATE app_settings SET values_json = '{\"retrieval_top_k\": 9}' WHERE id = 1")
     restarted = create_app(app_config)
-    assert restarted.state.database.get_settings()["retrieval_top_k"] == 9
-    assert restarted.state.database.get_settings()["chunk_size"] == 1200
+    assert restarted.state.settings.get()["retrieval_top_k"] == 9
+    assert restarted.state.settings.get()["chunk_size"] == 1200
     restarted.state.document_service.shutdown()
 
 
@@ -77,9 +77,11 @@ def test_conversation_detail_roundtrip(app_config):
 def test_legacy_ollama_settings_are_migrated(app_config):
     from app.core.config import DEFAULT_SETTINGS
     from app.core.database import Database
+    from app.settings.repository import SettingsRepository
 
-    database = Database(app_config.database_path)
-    database.save_settings(
+    database = Database(app_config.data_dir)
+    settings = SettingsRepository(database)
+    settings.save(
         {
             **DEFAULT_SETTINGS,
             "llm_provider": "ollama",
@@ -90,10 +92,10 @@ def test_legacy_ollama_settings_are_migrated(app_config):
             "settings_version": 1,
         }
     )
-    migrated = database.get_settings()
+    migrated = settings.get()
     assert migrated["llm_provider"] == "zai"
     assert migrated["llm_model"] == "glm-5.3-flash"
     assert migrated["embedding_provider"] == "local"
     assert migrated["embedding_model"] == "intfloat/multilingual-e5-small"
     assert migrated["similarity_threshold"] == 0.8
-    assert database.get_settings()["llm_provider"] == "zai"
+    assert settings.get()["llm_provider"] == "zai"

@@ -14,7 +14,12 @@ from .conversations.api import router as conversations_router
 from .diagnostics.api import router as diagnostics_router
 from .evaluation.api import router as evaluation_router
 from .settings.api import router as settings_router
-from .core.config import AppConfig
+from .core.config import AppConfig, DEFAULT_SETTINGS
+from .settings.repository import SettingsRepository
+from .documents.repository import DocumentsRepository
+from .conversations.repository import ConversationsRepository
+from .diagnostics.repository import DiagnosticsRepository
+from .evaluation.repository import EvaluationRepository
 from .core.database import Database
 from .documents import DocumentService
 from .evaluation import EvaluationService
@@ -39,10 +44,19 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     config = config or AppConfig.from_env()
     config.data_dir.mkdir(parents=True, exist_ok=True)
     config.uploads_dir.mkdir(parents=True, exist_ok=True)
-    database = Database(config.database_path, config.database_url or None)
-    app = FastAPI(title="Knowledge Assistant", version="0.3.0", lifespan=lifespan)
+    database = Database(config.data_dir, config.database_url)
+    settings = SettingsRepository(database)
+    settings.ensure_defaults()
+    evaluation = EvaluationRepository(database)
+    evaluation.mark_interrupted()
+    app = FastAPI(title="Knowledge Assistant", version="0.4.0", lifespan=lifespan)
     app.state.config = config
     app.state.database = database
+    app.state.settings = settings
+    app.state.documents = DocumentsRepository(database)
+    app.state.conversations = ConversationsRepository(database)
+    app.state.diagnostics = DiagnosticsRepository(database)
+    app.state.evaluation = evaluation
     app.state.document_service = DocumentService(database, config)
     app.state.rag_service = RagService(database)
     app.state.evaluation_service = EvaluationService(database, app.state.rag_service)

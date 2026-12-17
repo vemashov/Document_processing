@@ -40,12 +40,8 @@ class AppConfig:
             max_upload_mb=max(1, _int_env("KA_MAX_UPLOAD_MB", 25)),
             max_files_per_upload=max(1, _int_env("KA_MAX_FILES_PER_UPLOAD", 10)),
             allowed_origins=origins,
-            database_url=os.getenv("KA_DATABASE_URL", "postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant"),
+            database_url=os.getenv("KA_DATABASE_URL", ""),
         )
-
-    @property
-    def database_path(self) -> Path:
-        return self.data_dir / "knowledge_assistant.db"
 
     @property
     def uploads_dir(self) -> Path:

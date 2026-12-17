@@ -6,7 +6,7 @@ revision = "0001"
 down_revision = None
 
 def upgrade():
-    schema = Path(__file__).resolve().parents[2] / "app" / "core" / "postgres_schema.sql"
+    schema = Path(__file__).resolve().parents[1] / "initial_schema.sql"
     for statement in schema.read_text(encoding="utf-8").split(";"):
         if statement.strip():
             op.execute(statement)

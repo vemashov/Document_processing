@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 
-from ..shared.utils import document_dict, new_id, safe_filename, utc_now
+from ..shared.utils import document_dict, new_id, safe_filename
 
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -15,9 +15,7 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".markdown"}
 
 @router.get("")
 def list_documents(request: Request) -> list[dict]:
-    rows = request.app.state.database.fetch_all(
-        "SELECT * FROM documents ORDER BY active DESC, created_at DESC"
-    )
+    rows = request.app.state.documents.list()
     return [document_dict(row) for row in rows]
 
 
@@ -112,9 +110,7 @@ async def upload_documents(
 
 @router.get("/{document_id}")
 def get_document(document_id: str, request: Request) -> dict:
-    row = request.app.state.database.fetch_one(
-        "SELECT * FROM documents WHERE id = ?", (document_id,)
-    )
+    row = request.app.state.documents.get(document_id)
     if row is None:
         raise HTTPException(404, "Документ не найден")
     return document_dict(row)
@@ -122,9 +118,7 @@ def get_document(document_id: str, request: Request) -> dict:
 
 @router.get("/{document_id}/text")
 def get_document_text(document_id: str, request: Request) -> dict:
-    row = request.app.state.database.fetch_one(
-        "SELECT extracted_text, name, status FROM documents WHERE id = ?", (document_id,)
-    )
+    row = request.app.state.documents.get(document_id)
     if row is None:
         raise HTTPException(404, "Документ не найден")
     if row["extracted_text"] is None:
@@ -134,35 +128,16 @@ def get_document_text(document_id: str, request: Request) -> dict:
 
 @router.post("/{document_id}/reprocess", status_code=status.HTTP_202_ACCEPTED)
 def reprocess_document(document_id: str, request: Request) -> dict:
-    row = request.app.state.database.fetch_one(
-        "SELECT id FROM documents WHERE id = ?", (document_id,)
-    )
+    row = request.app.state.documents.get(document_id)
     if row is None:
         raise HTTPException(404, "Документ не найден")
-    request.app.state.database.execute(
-        "UPDATE documents SET status = 'processing', error = NULL, updated_at = ? WHERE id = ?",
-        (utc_now(), document_id),
-    )
+    request.app.state.documents.mark_processing(document_id)
     started = request.app.state.document_service.submit(document_id)
     return {"id": document_id, "status": "processing", "started": started}
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(document_id: str, request: Request) -> None:
-    import json
-
-    database = request.app.state.database
     if not request.app.state.document_service.delete(document_id):
         raise HTTPException(404, "Документ не найден")
-    conversations = database.fetch_all("SELECT id, document_ids FROM conversations")
-    for conversation in conversations:
-        try:
-            ids = json.loads(conversation["document_ids"])
-        except json.JSONDecodeError:
-            ids = []
-        if document_id in ids:
-            ids = [item for item in ids if item != document_id]
-            database.execute(
-                "UPDATE conversations SET document_ids = ? WHERE id = ?",
-                (json.dumps(ids), conversation["id"]),
-            )
+    request.app.state.conversations.remove_document(document_id)

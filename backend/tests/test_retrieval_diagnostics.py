@@ -7,7 +7,7 @@ from app.retrieval.service import Retriever
 
 class FakeGateway:
     def __init__(self, settings): pass
-    async def embed(self, texts, **kwargs): return [[1.0, 0.0] for _ in texts]
+    async def embed(self, texts, **kwargs): return [[1.0, 0.0] + [0.0] * 382 for _ in texts]
     async def close(self): pass
 
 

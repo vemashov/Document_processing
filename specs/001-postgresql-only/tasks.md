@@ -2,63 +2,63 @@
 
 ## A. Подготовка
 
-- [ ] Получить утверждение спецификации.
-- [ ] Проверить чистый git status и записать HEAD.
-- [ ] Создать git bundle и PostgreSQL custom-format backup.
-- [ ] Проверить `pg_restore --list` и restore в отдельную БД.
-- [ ] Зафиксировать pre-migration counts/checksums.
+- [x] Получить утверждение спецификации.
+- [x] Проверить чистый git status и записать HEAD.
+- [x] Создать git bundle и PostgreSQL custom-format backup.
+- [x] Проверить `pg_restore --list` и restore в отдельную БД.
+- [x] Зафиксировать pre-migration counts/checksums.
 
 ## B. Конфигурация
 
-- [ ] Сделать `KA_DATABASE_URL` обязательным и запретить default localhost.
-- [ ] Добавить понятную startup-ошибку без секретов.
-- [ ] Разделить `KA_DATABASE_URL` и `KA_TEST_DATABASE_URL`.
-- [ ] Запретить tests против production URL.
+- [x] Сделать `KA_DATABASE_URL` обязательным и запретить default localhost.
+- [x] Добавить понятную startup-ошибку без секретов.
+- [x] Разделить `KA_DATABASE_URL` и `KA_TEST_DATABASE_URL`.
+- [x] Запретить tests против production URL.
 
 ## C. Repositories
 
-- [ ] DocumentsRepository + unit/integration tests.
-- [ ] ConversationsRepository + tests.
-- [ ] RetrievalRepository + pgvector tests.
-- [ ] DiagnosticsRepository + tests.
-- [ ] EvaluationRepository + tests.
-- [ ] SettingsRepository + tests.
-- [ ] Убрать SQL из routes/services.
-- [ ] Ввести явные transaction scopes.
-- [ ] Доказать rollback и отсутствие transaction во время OCR/E5/LLM.
+- [x] DocumentsRepository + unit/integration tests.
+- [x] ConversationsRepository + tests.
+- [x] RetrievalRepository + pgvector tests.
+- [x] DiagnosticsRepository + tests.
+- [x] EvaluationRepository + tests.
+- [x] SettingsRepository + tests.
+- [x] Убрать SQL из routes/services.
+- [x] Ввести явные transaction scopes.
+- [x] Доказать rollback и отсутствие transaction во время OCR/E5/LLM.
 
 ## D. Alembic/native schema
 
-- [ ] Сделать Alembic единственным источником schema.
-- [ ] Удалить runtime DDL и `postgres_schema.sql`.
-- [ ] Добавить migration JSONB/BOOLEAN/TIMESTAMPTZ.
-- [ ] Добавить vector(384) и 384D fake embeddings.
-- [ ] Проверить empty upgrade и filled-copy upgrade.
-- [ ] Выполнить data reconciliation.
-- [ ] После reconciliation удалить legacy BYTEA.
-- [ ] Добавить rollback failure tests.
+- [x] Сделать Alembic единственным источником schema.
+- [x] Удалить runtime DDL и `postgres_schema.sql`.
+- [x] Добавить migration JSONB/BOOLEAN/TIMESTAMPTZ.
+- [x] Добавить vector(384) и 384D fake embeddings.
+- [x] Проверить empty upgrade и filled-copy upgrade.
+- [x] Выполнить data reconciliation.
+- [x] После reconciliation удалить legacy BYTEA.
+- [x] Добавить rollback failure tests.
 
 ## E. Удаление SQLite
 
-- [ ] Удалить runtime adapter/PRAGMA/SQLite migrations.
-- [ ] Удалить SQLite test fallback и dual branches.
-- [ ] После сверки удалить SQLite migration script.
-- [ ] Обновить все инструкции и diagrams.
+- [x] Удалить runtime adapter/PRAGMA/SQLite migrations.
+- [x] Удалить SQLite test fallback и dual branches.
+- [x] После сверки удалить SQLite migration script.
+- [x] Обновить все инструкции и diagrams.
 
 ## F. Evaluation/API
 
-- [ ] Расширить fixture dataset минимум до 20 сценариев.
-- [ ] Добавить RU/EN/direct/paraphrase/exact/multi/no-answer/conflict/injection cases.
-- [ ] Добавить production API integration tests с fake providers.
-- [ ] Проверить hidden evaluation и отсутствие дублей при error/cancel/retry.
-- [ ] Проверить restart persistence.
-- [ ] Сравнить per-case с baseline без оптимизации RAG.
+- [x] Расширить fixture dataset минимум до 20 сценариев.
+- [x] Добавить RU/EN/direct/paraphrase/exact/multi/no-answer/conflict/injection cases.
+- [x] Добавить production API integration tests с fake providers.
+- [x] Проверить hidden evaluation и отсутствие дублей при error/cancel/retry.
+- [x] Проверить restart persistence.
+- [x] Сравнить per-case с baseline без оптимизации RAG.
 
 ## G. CI/docs/review
 
-- [ ] Добавить GitHub Actions PostgreSQL/pgvector/Alembic/tests/frontend build.
-- [ ] Обновить README/current-system/verification.
-- [ ] Зафиксировать известный abstention bug.
-- [ ] Выполнить read-only review без автоисправлений.
-- [ ] Показать diff, результаты и риски.
+- [x] Добавить GitHub Actions PostgreSQL/pgvector/Alembic/tests/frontend build.
+- [x] Обновить README/current-system/verification.
+- [x] Зафиксировать известный abstention bug.
+- [x] Выполнить read-only review без автоисправлений.
+- [x] Показать diff, результаты и риски.
 - [ ] Ждать подтверждения push.

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ka
+          POSTGRES_PASSWORD: ka
+          POSTGRES_DB: knowledge_assistant_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ka -d knowledge_assistant_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      KA_DATABASE_URL: postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant_test
+      KA_TEST_DATABASE_URL: postgresql+psycopg://ka:ka@localhost:5432/knowledge_assistant_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r backend/requirements-dev.txt
+      - name: Alembic empty upgrade and repeat
+        run: |
+          alembic -c backend/alembic.ini upgrade head
+          alembic -c backend/alembic.ini upgrade head
+          alembic -c backend/alembic.ini current
+      - name: PostgreSQL test suite
+        working-directory: backend
+        run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build

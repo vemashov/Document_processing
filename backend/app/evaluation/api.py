@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .service import result_dict
 from .metrics import compare_runs
-from ..shared.utils import new_id, parse_json_list, utc_now
+from ..shared.utils import new_id, parse_json_list
 
 
 router = APIRouter(prefix="/evaluation", tags=["evaluation"])
@@ -58,99 +58,98 @@ def case_dict(row: Any) -> dict:
     return result
 
 
-def dataset_detail(database: Any, dataset_id: str) -> dict:
-    dataset = database.fetch_one("SELECT * FROM evaluation_datasets WHERE id = ?", (dataset_id,))
+def dataset_detail(repository: Any, dataset_id: str) -> dict:
+    dataset = repository.get_dataset(dataset_id)
     if dataset is None:
         raise HTTPException(404, "Набор не найден")
-    cases = database.fetch_all("SELECT * FROM evaluation_cases WHERE dataset_id = ? ORDER BY position", (dataset_id,))
+    cases = repository.get_cases(dataset_id)
     return {**dict(dataset), "cases": [case_dict(row) for row in cases]}
 
 
-def touch_dataset(database: Any, dataset_id: str) -> None:
-    database.execute("UPDATE evaluation_datasets SET version = version + 1, updated_at = ? WHERE id = ?", (utc_now(), dataset_id))
+def touch_dataset(repository: Any, dataset_id: str) -> None:
+    repository.touch_dataset(dataset_id)
 
 
-def insert_case(database: Any, dataset_id: str, data: dict, position: int) -> str:
+def insert_case(repository: Any, dataset_id: str, data: dict, position: int) -> str:
     case_id = new_id()
-    database.execute("INSERT INTO evaluation_cases(id, dataset_id, question, expected_answer, should_answer, expected_document_ids, expected_chunk_ids, expected_pages, expected_source_locator, tags, notes, enabled, position) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (case_id, dataset_id, data["question"], data.get("expected_answer", ""), int(data["should_answer"]), json.dumps(data.get("expected_document_ids", [])), json.dumps(data.get("expected_chunk_ids", [])), json.dumps(data.get("expected_pages", [])), data.get("expected_source_locator"), json.dumps(data.get("tags", [])), data.get("notes", ""), int(data.get("enabled", True)), position))
+    repository.insert_case(case_id, dataset_id, data, position)
     return case_id
 
 
 @router.get("/datasets")
 def datasets(request: Request) -> list[dict]:
-    rows = request.app.state.database.fetch_all("SELECT d.*, COUNT(c.id) AS case_count, SUM(CASE WHEN c.enabled = 1 THEN 1 ELSE 0 END) AS enabled_count FROM evaluation_datasets d LEFT JOIN evaluation_cases c ON c.dataset_id = d.id GROUP BY d.id ORDER BY d.updated_at DESC")
+    rows = request.app.state.evaluation.datasets()
     return [dict(row) for row in rows]
 
 
 @router.post("/datasets", status_code=201)
 def create_dataset(payload: DatasetPayload, request: Request) -> dict:
-    dataset_id, now = new_id(), utc_now()
-    request.app.state.database.execute("INSERT INTO evaluation_datasets(id, name, description, version, created_at, updated_at) VALUES(?, ?, ?, 1, ?, ?)", (dataset_id, payload.name, payload.description, now, now))
-    return dataset_detail(request.app.state.database, dataset_id)
+    dataset_id = new_id()
+    request.app.state.evaluation.create_dataset(dataset_id, payload.name, payload.description)
+    return dataset_detail(request.app.state.evaluation, dataset_id)
 
 
 @router.get("/datasets/{dataset_id}")
 def get_dataset(dataset_id: str, request: Request) -> dict:
-    return dataset_detail(request.app.state.database, dataset_id)
+    return dataset_detail(request.app.state.evaluation, dataset_id)
 
 
 @router.patch("/datasets/{dataset_id}")
 def update_dataset(dataset_id: str, payload: DatasetPayload, request: Request) -> dict:
-    request.app.state.database.execute("UPDATE evaluation_datasets SET name = ?, description = ?, updated_at = ? WHERE id = ?", (payload.name, payload.description, utc_now(), dataset_id))
-    return dataset_detail(request.app.state.database, dataset_id)
+    request.app.state.evaluation.update_dataset(dataset_id, payload.name, payload.description)
+    return dataset_detail(request.app.state.evaluation, dataset_id)
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
 def delete_dataset(dataset_id: str, request: Request) -> None:
-    request.app.state.database.execute("DELETE FROM evaluation_runs WHERE dataset_id = ?", (dataset_id,))
-    request.app.state.database.execute("DELETE FROM evaluation_datasets WHERE id = ?", (dataset_id,))
+    request.app.state.evaluation.delete_dataset(dataset_id)
 
 
 @router.post("/datasets/{dataset_id}/duplicate", status_code=201)
 def duplicate_dataset(dataset_id: str, request: Request) -> dict:
-    source = dataset_detail(request.app.state.database, dataset_id)
+    source = dataset_detail(request.app.state.evaluation, dataset_id)
     created = create_dataset(DatasetPayload(name=source["name"] + " — копия", description=source["description"]), request)
     for position, case in enumerate(source["cases"]):
-        insert_case(request.app.state.database, created["id"], case, position)
-    return dataset_detail(request.app.state.database, created["id"])
+        insert_case(request.app.state.evaluation, created["id"], case, position)
+    return dataset_detail(request.app.state.evaluation, created["id"])
 
 
 @router.post("/datasets/{dataset_id}/cases", status_code=201)
 def add_case(dataset_id: str, payload: CasePayload, request: Request) -> dict:
-    database = request.app.state.database
+    database = request.app.state.evaluation
     dataset_detail(database, dataset_id)
     if any(tag not in TAGS for tag in payload.tags):
         raise HTTPException(422, "Неизвестный тег")
-    position = database.fetch_one("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM evaluation_cases WHERE dataset_id = ?", (dataset_id,))["p"]
+    position = database.next_position(dataset_id)
     case_id = insert_case(database, dataset_id, payload.model_dump(), position)
     touch_dataset(database, dataset_id)
-    return case_dict(database.fetch_one("SELECT * FROM evaluation_cases WHERE id = ?", (case_id,)))
+    return case_dict(database.get_case(case_id))
 
 
 @router.patch("/cases/{case_id}")
 def update_case(case_id: str, payload: CasePayload, request: Request) -> dict:
-    database = request.app.state.database
-    row = database.fetch_one("SELECT dataset_id FROM evaluation_cases WHERE id = ?", (case_id,))
+    database = request.app.state.evaluation
+    row = database.get_case(case_id)
     if row is None:
         raise HTTPException(404, "Вопрос не найден")
     data = payload.model_dump()
-    database.execute("UPDATE evaluation_cases SET question = ?, expected_answer = ?, should_answer = ?, expected_document_ids = ?, expected_chunk_ids = ?, expected_pages = ?, expected_source_locator = ?, tags = ?, notes = ?, enabled = ? WHERE id = ?", (data["question"], data["expected_answer"], int(data["should_answer"]), json.dumps(data["expected_document_ids"]), json.dumps(data["expected_chunk_ids"]), json.dumps(data["expected_pages"]), data["expected_source_locator"], json.dumps(data["tags"]), data["notes"], int(data["enabled"]), case_id))
+    database.update_case(case_id, data)
     touch_dataset(database, row["dataset_id"])
-    return case_dict(database.fetch_one("SELECT * FROM evaluation_cases WHERE id = ?", (case_id,)))
+    return case_dict(database.get_case(case_id))
 
 
 @router.delete("/cases/{case_id}", status_code=204)
 def delete_case(case_id: str, request: Request) -> None:
-    database = request.app.state.database
-    row = database.fetch_one("SELECT dataset_id FROM evaluation_cases WHERE id = ?", (case_id,))
+    database = request.app.state.evaluation
+    row = database.get_case(case_id)
     if row:
         touch_dataset(database, row["dataset_id"])
-        database.execute("DELETE FROM evaluation_cases WHERE id = ?", (case_id,))
+        database.delete_case(case_id)
 
 
 @router.post("/datasets/{dataset_id}/import")
 async def import_dataset(dataset_id: str, request: Request, file: UploadFile = File(...), allow_partial: bool = Form(False)) -> dict:
-    database = request.app.state.database
+    database = request.app.state.evaluation
     dataset_detail(database, dataset_id)
     try:
         text = (await file.read()).decode("utf-8-sig")
@@ -166,7 +165,6 @@ async def import_dataset(dataset_id: str, request: Request, file: UploadFile = F
     except (json.JSONDecodeError, csv.Error) as error:
         raise HTTPException(422, f"Некорректный JSON/CSV: {error}") from error
     seen = set()
-    existing_docs = {row["id"] for row in database.fetch_all("SELECT id FROM documents")}
     for index, raw in enumerate(raw_items, start=1):
         try:
             for key in ("expected_document_ids", "expected_chunk_ids", "expected_pages", "tags"):
@@ -180,9 +178,9 @@ async def import_dataset(dataset_id: str, request: Request, file: UploadFile = F
             if data["question"] in seen:
                 raise ValueError("Дубликат вопроса в файле")
             seen.add(data["question"])
-            if database.fetch_one("SELECT id FROM evaluation_cases WHERE dataset_id = ? AND question = ?", (dataset_id, data["question"])):
+            if database.duplicate_question(dataset_id, data["question"]):
                 raise ValueError("Дубликат вопроса в наборе")
-            missing = set(data["expected_document_ids"]) - existing_docs
+            missing = set(data["expected_document_ids"]) - request.app.state.documents.existing_ids(data["expected_document_ids"])
             if missing:
                 raise ValueError("Документы не найдены: " + ", ".join(missing))
             if any(tag not in TAGS for tag in data["tags"]):
@@ -192,7 +190,7 @@ async def import_dataset(dataset_id: str, request: Request, file: UploadFile = F
             errors.append({"row": index, "error": str(error)})
     if errors and not allow_partial:
         raise HTTPException(422, detail={"errors": errors, "valid_count": len(items), "requires_partial_confirmation": bool(items)})
-    position = database.fetch_one("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM evaluation_cases WHERE dataset_id = ?", (dataset_id,))["p"]
+    position = database.next_position(dataset_id)
     for item in items:
         insert_case(database, dataset_id, item, position)
         position += 1
@@ -203,7 +201,7 @@ async def import_dataset(dataset_id: str, request: Request, file: UploadFile = F
 
 @router.get("/datasets/{dataset_id}/export")
 def export_dataset(dataset_id: str, request: Request, format: Literal["json", "csv"] = "json") -> Response:
-    data = dataset_detail(request.app.state.database, dataset_id)
+    data = dataset_detail(request.app.state.evaluation, dataset_id)
     if format == "json":
         return Response(json.dumps(data, ensure_ascii=False, indent=2), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="dataset-{dataset_id}.json"'})
     output = io.StringIO()
@@ -242,7 +240,7 @@ def start_run(payload: RunPayload, request: Request) -> dict:
 
 @router.get("/runs")
 def runs(request: Request) -> list[dict]:
-    rows = request.app.state.database.fetch_all("SELECT r.*, d.name AS dataset_name FROM evaluation_runs r JOIN evaluation_datasets d ON d.id = r.dataset_id ORDER BY r.created_at DESC")
+    rows = request.app.state.evaluation.runs()
     return [dict(row) for row in rows]
 
 
@@ -256,17 +254,17 @@ def run_detail(run_id: str, request: Request) -> dict:
 
 @router.post("/runs/{run_id}/cancel")
 def cancel_run(run_id: str, request: Request) -> dict:
-    request.app.state.database.execute("UPDATE evaluation_runs SET cancel_requested = 1 WHERE id = ? AND status IN ('pending', 'running')", (run_id,))
+    request.app.state.evaluation.cancel(run_id)
     return {"cancel_requested": True}
 
 
 @router.post("/runs/{run_id}/retry-errors", status_code=201)
 def retry_errors(run_id: str, request: Request) -> dict:
-    database = request.app.state.database
-    run = database.fetch_one("SELECT * FROM evaluation_runs WHERE id = ?", (run_id,))
+    database = request.app.state.evaluation
+    run = database.get_run(run_id)
     if run is None:
         raise HTTPException(404, "Запуск не найден")
-    case_ids = [row["case_id"] for row in database.fetch_all("SELECT case_id FROM evaluation_results WHERE run_id = ? AND status = 'error'", (run_id,))]
+    case_ids = database.error_case_ids(run_id)
     if not case_ids:
         raise HTTPException(422, "Нет ошибочных вопросов")
     new_id_value = request.app.state.evaluation_service.create_run(run["dataset_id"], case_ids, run_id)
@@ -275,9 +273,9 @@ def retry_errors(run_id: str, request: Request) -> dict:
 
 @router.patch("/results/{result_id}/review")
 def review_result(result_id: str, payload: ReviewPayload, request: Request) -> dict:
-    database = request.app.state.database
-    database.execute("UPDATE evaluation_results SET source_quality = ?, answer_quality = ?, groundedness = ?, review_comment = ?, reviewed = ?, reviewed_at = ? WHERE id = ?", (payload.source_quality, payload.answer_quality, payload.groundedness, payload.review_comment, int(payload.reviewed), utc_now() if payload.reviewed else None, result_id))
-    row = database.fetch_one("SELECT * FROM evaluation_results WHERE id = ?", (result_id,))
+    database = request.app.state.evaluation
+    database.review(result_id, payload.model_dump())
+    row = database.get_result(result_id)
     if row is None:
         raise HTTPException(404, "Результат не найден")
     return result_dict(row)
